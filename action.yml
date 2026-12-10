@@ -11,11 +11,11 @@ inputs:
     description: 'Glob pattern or comma-separated list of coverage XML file paths'
     required: true
   changed-files:
-    description: 'Path to file listing changed files (one per line). Only used when no diff is provided; without hunk data coverage falls back to whole-file scope.'
+    description: 'Path to file listing changed files (one per line). Unioned with paths from the diff; listed files without hunk data fall back to whole-file coverage.'
     required: false
     default: ''
   diff:
-    description: 'Path to a unified diff file. If omitted and changed-files is empty, computed via git diff --unified=0.'
+    description: 'Path to a unified diff file. If omitted and changed-files is empty, computed via git diff --merge-base <base> HEAD --unified=0.'
     required: false
     default: ''
   format:
@@ -73,7 +73,7 @@ runs:
     - name: Setup .NET
       uses: actions/setup-dotnet@v4
       with:
-        dotnet-version: '10.0.x'
+        dotnet-version: '11.0.x'
 
     - name: Install Cocodif
       shell: bash
@@ -86,7 +86,9 @@ runs:
       run: |
         BASE="origin/${{ github.event.pull_request.base.ref }}"
         git diff --name-only --merge-base "$BASE" HEAD > ${{ runner.temp }}/changed-files.txt
-        git diff --unified=0 --no-color --no-ext-diff --merge-base "$BASE" HEAD > ${{ runner.temp }}/changed.diff
+        git diff --unified=0 --no-color --no-ext-diff --no-textconv \
+          --src-prefix=a/ --dst-prefix=b/ \
+          --merge-base "$BASE" HEAD > ${{ runner.temp }}/changed.diff
         echo "Changed files:"
         cat ${{ runner.temp }}/changed-files.txt
 

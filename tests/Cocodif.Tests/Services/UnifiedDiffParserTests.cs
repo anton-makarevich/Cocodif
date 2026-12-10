@@ -239,6 +239,19 @@ public class UnifiedDiffParserTests
     }
 
     [Fact]
+    public void Parse_UnquotedPathWithTrailingSpace_IsPreserved()
+    {
+        const string diff = "--- a/src/A.cs \n" +
+                            "+++ b/src/A.cs \n" +
+                            "@@ -1,0 +2,1 @@\n" +
+                            "+changed\n";
+
+        var result = UnifiedDiffParser.Parse(diff);
+
+        result.Keys.ShouldBe(["src/A.cs "]);
+    }
+
+    [Fact]
     public void Parse_WindowsStylePath_IsNormalized()
     {
         const string diff = """
@@ -298,6 +311,34 @@ public class UnifiedDiffParserTests
 
         // The unescaped backslash is treated as a path separator.
         result.Keys.ShouldBe(["src/Back/Slash.cs"]);
+    }
+
+    [Fact]
+    public void Parse_QuotedPathEndingWithEscapedBackslash_DetectsClosingQuote()
+    {
+        // The name ends with a literal backslash, which Git emits as "\\" before
+        // the closing quote.
+        const string diff = "--- \"a/src/Dir\\\\\"\n" +
+                            "+++ \"b/src/Dir\\\\\"\n" +
+                            "@@ -1,0 +2,1 @@\n" +
+                            "+changed\n";
+
+        var result = UnifiedDiffParser.Parse(diff);
+
+        result.Keys.ShouldBe(["src/Dir/"]);
+    }
+
+    [Fact]
+    public void Parse_QuotedPathWithSupplementaryUnicode_IsDecoded()
+    {
+        const string diff = "--- \"a/src/😀.cs\"\n" +
+                            "+++ \"b/src/😀.cs\"\n" +
+                            "@@ -1,0 +2,1 @@\n" +
+                            "+changed\n";
+
+        var result = UnifiedDiffParser.Parse(diff);
+
+        result.Keys.ShouldBe(["src/😀.cs"]);
     }
 
     [Fact]

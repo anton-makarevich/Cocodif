@@ -32,8 +32,8 @@ A composite GitHub Action that generates diff-coverage reports and posts them as
 | Input | Required | Default | Description |
 |-------|----------|---------|-------------|
 | `coverage-files` | Yes | - | Glob pattern or comma-separated list of coverage XML file paths |
-| `changed-files` | No | `''` | Path to file listing changed files. Only used when no `diff` is provided; without hunk data coverage falls back to whole-file scope. |
-| `diff` | No | `''` | Path to a unified diff file. If omitted and `changed-files` is empty, computed via `git diff --unified=0`. |
+| `changed-files` | No | `''` | Path to file listing changed files. Unioned with paths from the diff; files listed without hunk data fall back to whole-file coverage. |
+| `diff` | No | `''` | Path to a unified diff file. If omitted and `changed-files` is empty, computed via `git diff --merge-base <base> HEAD --unified=0`. |
 | `format` | No | `auto` | Coverage format: `auto`, `opencover`, or `cobertura` |
 | `include` | No | `**/*` | Glob pattern for files to include |
 | `exclude` | No | `**/obj/**,**/bin/**` | Glob pattern for files to exclude |
@@ -119,7 +119,7 @@ Cocodif/
 
 ## Requirements
 
-- .NET 10.0 SDK (for the CLI tool)
+- .NET 11.0 SDK (for the CLI tool)
 - For the GitHub Action: `fetch-depth: 0` on `actions/checkout` when using automatic diff detection
 
 ## License

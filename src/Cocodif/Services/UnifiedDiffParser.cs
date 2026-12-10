@@ -99,7 +99,9 @@ public static partial class UnifiedDiffParser
 
     private static string? ParsePath(string raw)
     {
-        var value = raw.Trim();
+        // Do not trim the whole value: trailing spaces are part of unquoted
+        // filenames. Only the tab-delimited suffix is removed below.
+        var value = raw;
 
         if (value.StartsWith('"'))
         {
@@ -130,7 +132,16 @@ public static partial class UnifiedDiffParser
     {
         for (var i = value.Length - 1; i > 0; i--)
         {
-            if (value[i] == '"' && value[i - 1] != '\\')
+            if (value[i] != '"')
+                continue;
+
+            // A quote is only escaped by an odd number of preceding backslashes;
+            // two backslashes represent one literal backslash before the quote.
+            var backslashes = 0;
+            for (var j = i - 1; j >= 0 && value[j] == '\\'; j--)
+                backslashes++;
+
+            if (backslashes % 2 == 0)
                 return i;
         }
 
@@ -142,16 +153,34 @@ public static partial class UnifiedDiffParser
         // Git quotes non-ASCII paths as octal-encoded UTF-8 bytes, so collect
         // bytes first and decode the whole path as UTF-8 at the end.
         var bytes = new List<byte>(value.Length);
+        var index = 0;
 
-        for (var i = 0; i < value.Length; i++)
+        while (index < value.Length)
         {
-            if (value[i] != '\\' || i + 1 >= value.Length)
+            if (value[index] != '\\')
             {
-                bytes.AddRange(Encoding.UTF8.GetBytes(value[i].ToString()));
+                // Encode contiguous literal text as a whole so surrogate pairs
+                // (for example emoji) become valid UTF-8 instead of replacement
+                // characters.
+                var start = index;
+                while (index < value.Length && value[index] != '\\')
+                    index++;
+
+                bytes.AddRange(Encoding.UTF8.GetBytes(value[start..index]));
                 continue;
             }
 
-            var escaped = value[++i];
+            if (index + 1 >= value.Length)
+            {
+                // A trailing lone backslash is literal.
+                bytes.Add((byte)'\\');
+                index++;
+                continue;
+            }
+
+            var escaped = value[index + 1];
+            index += 2;
+
             switch (escaped)
             {
                 case 't':
@@ -172,10 +201,11 @@ public static partial class UnifiedDiffParser
                 case >= '0' and <= '7':
                     var octal = escaped - '0';
                     var digits = 1;
-                    while (digits < 3 && i + 1 < value.Length &&
-                           value[i + 1] is >= '0' and <= '7')
+                    while (digits < 3 && index < value.Length &&
+                           value[index] is >= '0' and <= '7')
                     {
-                        octal = (octal * 8) + (value[++i] - '0');
+                        octal = (octal * 8) + (value[index] - '0');
+                        index++;
                         digits++;
                     }
 

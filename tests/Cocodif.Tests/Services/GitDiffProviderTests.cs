@@ -49,6 +49,49 @@ public class GitDiffProviderTests
     }
 
     [Fact]
+    public async Task GetUnifiedDiffAsync_ForcesParserPrefixes_WhenGitPrefixesAreDisabled()
+    {
+        using var repo = TemporaryGitRepository.Create();
+        var baseRef = await repo.InitAsync(("a/file.txt", "one\n"));
+
+        // With diff.noprefix the raw header would be "+++ a/file.txt", which the
+        // parser would misread as a synthetic prefix and strip to "file.txt".
+        await repo.RunAsync("config", "diff.noprefix", "true");
+
+        await File.WriteAllTextAsync(Path.Combine(repo.Path, "a/file.txt"), "one\ntwo\n");
+        await repo.RunAsync("add", ".");
+        await repo.RunAsync("commit", "-q", "-m", "append line");
+
+        var diff = await GitDiffProvider.GetUnifiedDiffAsync(repo.Path, baseRef);
+
+        diff.ShouldContain("+++ b/a/file.txt");
+        var changedLines = UnifiedDiffParser.Parse(diff);
+        changedLines.ShouldContainKey("a/file.txt");
+        changedLines["a/file.txt"].ShouldBe([2]);
+    }
+
+    [Fact]
+    public async Task GetUnifiedDiffAsync_DisablesTextConv_SoCoordinatesMatchSource()
+    {
+        using var repo = TemporaryGitRepository.Create();
+        var baseRef = await repo.InitAsync(
+            ("file.txt", "one\ntwo\nthree\n"),
+            (".gitattributes", "*.txt diff=strip-first\n"));
+        await repo.RunAsync("config", "diff.strip-first.textconv", "tail -n +2");
+
+        // The textconv filter drops the first line; without --no-textconv the
+        // change would be reported on line 1 instead of line 2.
+        await File.WriteAllTextAsync(Path.Combine(repo.Path, "file.txt"), "one\nTWO\nthree\n");
+        await repo.RunAsync("add", ".");
+        await repo.RunAsync("commit", "-q", "-m", "change line two");
+
+        var diff = await GitDiffProvider.GetUnifiedDiffAsync(repo.Path, baseRef);
+
+        var changedLines = UnifiedDiffParser.Parse(diff);
+        changedLines["file.txt"].ShouldBe([2]);
+    }
+
+    [Fact]
     public async Task GetUnifiedDiffAsync_InvalidBaseRef_ThrowsWithGitError()
     {
         using var repo = TemporaryGitRepository.Create();

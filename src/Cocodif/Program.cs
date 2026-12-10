@@ -33,7 +33,7 @@ public static class Program
 
         var baseOption = new Option<string?>("--base")
         {
-            Description = "Git ref to diff against; runs `git diff --merge-base <ref> --unified=0`"
+            Description = "Git ref to diff against; runs `git diff --merge-base <ref> HEAD` and covers committed changes only (uncommitted edits are excluded)"
         };
 
         var rootOption = new Option<DirectoryInfo?>("--root")

@@ -26,6 +26,11 @@ public static class GitDiffProvider
         startInfo.ArgumentList.Add("--unified=0");
         startInfo.ArgumentList.Add("--no-color");
         startInfo.ArgumentList.Add("--no-ext-diff");
+        startInfo.ArgumentList.Add("--no-textconv");
+        // Pin the prefixes so UnifiedDiffParser's a/ and b/ handling does not
+        // depend on the repository's diff.noprefix/diff.srcPrefix/diff.dstPrefix.
+        startInfo.ArgumentList.Add("--src-prefix=a/");
+        startInfo.ArgumentList.Add("--dst-prefix=b/");
         startInfo.ArgumentList.Add("HEAD");
 
         using var process = Process.Start(startInfo)
