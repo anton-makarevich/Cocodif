@@ -14,6 +14,7 @@ public class JsonReporter : IReporter
             {
                 filesChecked = report.FilesChecked,
                 filesWithGaps = report.FilesWithGaps,
+                scope = report.ScopeDescription,
                 totalUncoveredLines = report.TotalUncoveredLines,
                 totalChangedLines = report.TotalChangedLines,
                 overallCoveragePercent = Math.Round(report.TotalCoveragePercent, 1)
@@ -23,11 +24,12 @@ public class JsonReporter : IReporter
                 .Select(f => new
                 {
                     path = f.RelativePath,
+                    scope = f.Scope == CoverageScope.Diff ? "diff" : "whole-file",
+                    changedLines = f.ChangedLines.OrderBy(l => l).ToList(),
                     uncoveredCount = f.UncoveredChangedCount,
                     totalChangedLines = f.TotalChangedLines,
                     coveragePercent = Math.Round(f.CoveragePercent, 1),
-                    uncoveredLines = f.UncoveredLines
-                        .Where(l => f.ChangedLines.Count == 0 || f.ChangedLines.Contains(l))
+                    uncoveredLines = f.UncoveredLinesInScope
                         .OrderBy(l => l)
                         .ToList()
                 })

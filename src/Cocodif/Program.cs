@@ -21,9 +21,19 @@ public static class Program
             DefaultValueFactory = _ => "auto"
         };
 
-        var changedFilesOption = new Option<FileInfo>("--changed-files", "-f")
+        var changedFilesOption = new Option<FileInfo?>("--changed-files", "-f")
         {
-            Description = "Path to file containing list of changed files (one per line)"
+            Description = "Path to file containing list of changed files (one per line). Coverage falls back to whole-file scope when no diff is supplied."
+        };
+
+        var diffOption = new Option<FileInfo?>("--diff")
+        {
+            Description = "Path to a unified diff file (for example `git diff --unified=0`) used to compute line-level patch coverage"
+        };
+
+        var baseOption = new Option<string?>("--base")
+        {
+            Description = "Git ref to diff against; runs `git diff --merge-base <ref> --unified=0`"
         };
 
         var rootOption = new Option<DirectoryInfo?>("--root")
@@ -68,7 +78,7 @@ public static class Program
         var rootCommand = new RootCommand(
             "Diff-coverage reporter — parses coverage XML and reports coverage on changed files")
         {
-            coverageOption, formatOption, changedFilesOption, rootOption,
+            coverageOption, formatOption, changedFilesOption, diffOption, baseOption, rootOption,
             includeOption, excludeOption, titleOption, outputFormatOption,
             outputOption, failUnderOption
         };
@@ -77,7 +87,9 @@ public static class Program
         {
             var coverageFiles = parseResult.GetValue(coverageOption)!;
             var format = parseResult.GetValue(formatOption)!;
-            var changedFilesPath = parseResult.GetValue(changedFilesOption)!;
+            var changedFilesPath = parseResult.GetValue(changedFilesOption);
+            var diffPath = parseResult.GetValue(diffOption);
+            var baseRef = parseResult.GetValue(baseOption);
             var root = parseResult.GetValue(rootOption);
             var include = parseResult.GetValue(includeOption)!;
             var exclude = parseResult.GetValue(excludeOption)!;
@@ -88,7 +100,8 @@ public static class Program
 
             return await RunAsync(
                 coverageFiles, format, changedFilesPath, root,
-                include, exclude, title, outputFormat, output, failUnder);
+                include, exclude, title, outputFormat, output, failUnder,
+                diffPath, baseRef);
         });
 
         var parseResult = rootCommand.Parse(args);
@@ -98,17 +111,25 @@ public static class Program
     internal static async Task<int> RunAsync(
         FileInfo[] coverageFiles,
         string format,
-        FileInfo changedFilesPath,
+        FileInfo? changedFilesPath,
         DirectoryInfo? root,
         string include,
         string exclude,
         string title,
         string outputFormat,
         FileInfo? output,
-        double? failUnder)
+        double? failUnder,
+        FileInfo? diffPath = null,
+        string? baseRef = null)
     {
         try
         {
+            if (diffPath is not null && !string.IsNullOrWhiteSpace(baseRef))
+            {
+                await Console.Error.WriteLineAsync("Error: Use either --diff or --base, not both.");
+                return 2;
+            }
+
             var coverageFormat = ParseFormat(format);
             var repoRoot = root?.FullName ?? Directory.GetCurrentDirectory();
             var normalizer = new PathNormalizer(repoRoot);
@@ -128,23 +149,55 @@ public static class Program
                 merger.Add(data, normalizer);
             }
 
-            if (!changedFilesPath.Exists)
+            IReadOnlyDictionary<string, SortedSet<int>>? changedLinesByFile = null;
+
+            if (diffPath is not null)
             {
-                await Console.Error.WriteLineAsync($"Error: Changed files list not found: {changedFilesPath.FullName}");
-                return 3;
+                if (!diffPath.Exists)
+                {
+                    await Console.Error.WriteLineAsync($"Error: Diff file not found: {diffPath.FullName}");
+                    return 3;
+                }
+
+                var diffText = await File.ReadAllTextAsync(diffPath.FullName);
+                changedLinesByFile = UnifiedDiffParser.Parse(diffText);
+            }
+            else if (!string.IsNullOrWhiteSpace(baseRef))
+            {
+                var diffText = await GitDiffProvider.GetUnifiedDiffAsync(repoRoot, baseRef);
+                changedLinesByFile = UnifiedDiffParser.Parse(diffText);
             }
 
-            var changedLines = await File.ReadAllLinesAsync(changedFilesPath.FullName);
-            var changedFiles = new HashSet<string>(
-                changedLines
-                    .Where(l => !string.IsNullOrWhiteSpace(l))
-                    .Select(l => l.Trim()),
-                StringComparer.OrdinalIgnoreCase);
+            var changedFiles = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
+
+            if (changedFilesPath is not null)
+            {
+                if (!changedFilesPath.Exists)
+                {
+                    await Console.Error.WriteLineAsync($"Error: Changed files list not found: {changedFilesPath.FullName}");
+                    return 3;
+                }
+
+                var changedFileLines = await File.ReadAllLinesAsync(changedFilesPath.FullName);
+                foreach (var line in changedFileLines.Where(l => !string.IsNullOrWhiteSpace(l)))
+                    changedFiles.Add(line.Trim());
+            }
+            else if (changedLinesByFile is null)
+            {
+                await Console.Error.WriteLineAsync(
+                    "Error: Provide --changed-files, --diff, or --base so changed files can be determined.");
+                return 2;
+            }
+
+            // A unified diff also tells us which files changed, so --diff/--base
+            // can be used without a separate --changed-files list.
+            if (changedLinesByFile is not null)
+                changedFiles.UnionWith(changedLinesByFile.Keys);
 
             var merged = merger.GetMerged();
 
             var report = DiffService.ComputeDiffCoverage(
-                merged, changedFiles, include, exclude, title);
+                merged, changedFiles, include, exclude, title, changedLinesByFile);
 
             var reporters = new List<IReporter>();
             if (outputFormat.Equals("json", StringComparison.OrdinalIgnoreCase) ||
@@ -197,6 +250,11 @@ public static class Program
         {
             await Console.Error.WriteLineAsync($"Error: {ex.Message}");
             return 2;
+        }
+        catch (Exception ex) when (ex is InvalidOperationException or System.ComponentModel.Win32Exception)
+        {
+            await Console.Error.WriteLineAsync($"Error: {ex.Message}");
+            return 1;
         }
     }
 

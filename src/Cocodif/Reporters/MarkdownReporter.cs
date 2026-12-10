@@ -25,21 +25,27 @@ public class MarkdownReporter : IReporter
             return sb.ToString();
         }
 
-        sb.AppendLine("| File | Changed Lines | Uncovered Lines | Coverage |");
-        sb.AppendLine("|------|---------------|-----------------|----------|");
+        if (report.HasWholeFileFallback)
+        {
+            sb.AppendLine("> **Note:** `whole file` rows have no diff hunk data. Their coverage describes the entire file, not just the diff.");
+            sb.AppendLine();
+        }
+
+        sb.AppendLine("| File | Scope | Changed Lines | Uncovered Lines | Coverage |");
+        sb.AppendLine("|------|-------|---------------|-----------------|----------|");
 
         foreach (var file in report.Files.OrderBy(f => f.RelativePath, StringComparer.OrdinalIgnoreCase))
         {
             var coverage = file.CoveragePercent;
 
-            var relevantLines = file.UncoveredLines
-                .Where(l => file.ChangedLines.Count == 0 || file.ChangedLines.Contains(l))
+            var relevantLines = file.UncoveredLinesInScope
                 .OrderBy(l => l)
                 .ToList();
 
             var uncoveredDisplay = FormatLineRanges(relevantLines);
+            var scope = file.Scope == CoverageScope.Diff ? "diff" : "whole file";
 
-            sb.AppendLine($"| `{file.RelativePath}` | {file.TotalChangedLines} | {uncoveredDisplay} | {coverage:F1}% |");
+            sb.AppendLine($"| `{file.RelativePath}` | {scope} | {file.TotalChangedLines} | {uncoveredDisplay} | {coverage:F1}% |");
         }
 
         sb.AppendLine();
@@ -47,8 +53,9 @@ public class MarkdownReporter : IReporter
         sb.AppendLine();
         sb.AppendLine($"- **Files checked**: {report.FilesChecked}");
         sb.AppendLine($"- **Files with gaps**: {report.FilesWithGaps}");
+        sb.AppendLine($"- **Coverage scope**: {report.ScopeDescription}");
         sb.AppendLine($"- **Total uncovered lines**: {report.TotalUncoveredLines}");
-        sb.AppendLine($"- **Overall diff coverage**: {report.TotalCoveragePercent:F1}%");
+        sb.AppendLine($"- **{report.OverallCoverageLabel}**: {report.TotalCoveragePercent:F1}%");
 
         return sb.ToString();
     }

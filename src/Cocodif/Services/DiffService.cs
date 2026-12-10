@@ -9,7 +9,8 @@ public static class DiffService
         HashSet<string> changedFiles,
         string includePattern,
         string excludePattern,
-        string title)
+        string title,
+        IReadOnlyDictionary<string, SortedSet<int>>? changedLines = null)
     {
         var report = new DiffCoverageReport { Title = title };
 
@@ -24,14 +25,17 @@ public static class DiffService
             if (GlobMatcher.IsExcluded(relativePath, excludePattern))
                 continue;
 
-            var allLines = new SortedSet<int>(covered);
-            allLines.UnionWith(uncovered);
+            SortedSet<int>? diffLines = null;
+            var hasDiffData = changedLines is not null &&
+                              changedLines.TryGetValue(relativePath, out diffLines);
 
             var info = new FileCoverageInfo
             {
                 RelativePath = relativePath,
                 CoveredLines = covered,
-                UncoveredLines = uncovered
+                UncoveredLines = uncovered,
+                Scope = hasDiffData ? CoverageScope.Diff : CoverageScope.WholeFile,
+                ChangedLines = hasDiffData ? new SortedSet<int>(diffLines!) : []
             };
 
             report.Files.Add(info);
