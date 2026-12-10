@@ -49,7 +49,37 @@ public class GitDiffProviderTests
     }
 
     [Fact]
-    public async Task GetUnifiedDiffAsync_FromSubdirectory_EmitsPathsRelativeToThatRoot()
+    public async Task GetRepositoryRootAsync_FromSubdirectory_PreservesCallerPath()
+    {
+        using var repo = TemporaryGitRepository.Create();
+        await repo.InitAsync(("src/A.cs", "one\n"));
+
+        var root = await GitDiffProvider.GetRepositoryRootAsync(Path.Combine(repo.Path, "src"));
+
+        root.ShouldBe(Path.TrimEndingDirectorySeparator(Path.GetFullPath(repo.Path)));
+    }
+
+    [Fact]
+    public async Task GetRepositoryRootAsync_NotARepository_ThrowsInvalidOperationException()
+    {
+        var directory = Path.Combine(Path.GetTempPath(), $"cocodif-not-a-repo-{Guid.NewGuid():N}");
+        Directory.CreateDirectory(directory);
+
+        try
+        {
+            var ex = await Should.ThrowAsync<InvalidOperationException>(
+                () => GitDiffProvider.GetRepositoryRootAsync(directory));
+
+            ex.Message.ShouldContain("git rev-parse failed");
+        }
+        finally
+        {
+            Directory.Delete(directory, true);
+        }
+    }
+
+    [Fact]
+    public async Task GetUnifiedDiffAsync_FromSubdirectory_EmitsRepositoryRelativePaths()
     {
         using var repo = TemporaryGitRepository.Create();
         var baseRef = await repo.InitAsync(
@@ -63,16 +93,34 @@ public class GitDiffProviderTests
         await repo.RunAsync("add", ".");
         await repo.RunAsync("commit", "-q", "-m", "changes");
 
-        // Program uses the current directory as the coverage root when --root is
-        // omitted, so the diff must use the same relative paths.
+        // The provider always emits repository-relative paths; Program aligns
+        // coverage normalization to the repository root.
         var diff = await GitDiffProvider.GetUnifiedDiffAsync(
             Path.Combine(repo.Path, "src"), baseRef);
 
         var changedLines = UnifiedDiffParser.Parse(diff);
-        changedLines.ShouldContainKey("A.cs");
-        changedLines.ShouldContainKey("other/B.cs");
-        changedLines.ShouldNotContainKey("root.txt");
-        changedLines.Keys.ShouldNotContain(key => key.StartsWith("src/", StringComparison.Ordinal));
+        changedLines.ShouldContainKey("src/A.cs");
+        changedLines.ShouldContainKey("src/other/B.cs");
+        changedLines.ShouldContainKey("root.txt");
+    }
+
+    [Fact]
+    public async Task GetUnifiedDiffAsync_RenameFromOutsideRoot_IsStillDetectedAsRename()
+    {
+        using var repo = TemporaryGitRepository.Create();
+        var baseRef = await repo.InitAsync(("outside/A.cs", "one\ntwo\n"));
+
+        Directory.CreateDirectory(Path.Combine(repo.Path, "src"));
+        await repo.RunAsync("mv", "outside/A.cs", "src/A.cs");
+        await repo.RunAsync("commit", "-q", "-m", "move file");
+
+        var diff = await GitDiffProvider.GetUnifiedDiffAsync(
+            Path.Combine(repo.Path, "src"), baseRef);
+
+        diff.ShouldContain("rename from outside/A.cs");
+        diff.ShouldContain("rename to src/A.cs");
+        // A pure rename has no hunks, so no lines are reported as changed.
+        UnifiedDiffParser.Parse(diff).ShouldBeEmpty();
     }
 
     [Fact]

@@ -1,3 +1,4 @@
+using System.Diagnostics;
 using System.Text.Json;
 using System.Xml.Linq;
 using Shouldly;
@@ -719,6 +720,76 @@ public class CliIntegrationTests
             File.Delete(diffPath);
             File.Delete(outputPath);
         }
+    }
+
+    [Fact]
+    public async Task Main_WithBaseFromSubdirectoryWithoutRoot_UsesRepositoryRootForCoverage()
+    {
+        using var repo = TemporaryGitRepository.Create();
+        var baseRef = await repo.InitAsync(("src/A.cs", "one\n"));
+
+        await File.WriteAllTextAsync(Path.Combine(repo.Path, "src/A.cs"), "one\ntwo\n");
+        await repo.RunAsync("add", ".");
+        await repo.RunAsync("commit", "-q", "-m", "add line");
+
+        // Git resolves symlinked path components (for example /var on macOS);
+        // use its representation so coverage paths match the CLI's working directory.
+        var canonicalRoot = (await repo.RunAsync("rev-parse", "--show-toplevel")).Trim();
+        var covPath = await CreateCoverageFileAsync(
+            Path.Combine(canonicalRoot, "src/A.cs"), (2, 1));
+        var outputPath = Path.Combine(Path.GetTempPath(), $"report-{Guid.NewGuid():N}.json");
+
+        try
+        {
+            var (exitCode, _, stderr) = await RunCliAsync(
+                Path.Combine(canonicalRoot, "src"),
+                "-c", covPath,
+                "--base", baseRef,
+                "--output-format", "json",
+                "-o", outputPath);
+
+            exitCode.ShouldBe(0, stderr);
+
+            var doc = JsonDocument.Parse(await File.ReadAllTextAsync(outputPath));
+            var file = doc.RootElement.GetProperty("files")[0];
+            file.GetProperty("path").GetString().ShouldBe("src/A.cs");
+            file.GetProperty("scope").GetString().ShouldBe("diff");
+            file.GetProperty("coveragePercent").GetDouble().ShouldBe(100.0);
+        }
+        finally
+        {
+            File.Delete(covPath);
+            File.Delete(outputPath);
+        }
+    }
+
+    private static async Task<(int ExitCode, string Stdout, string Stderr)> RunCliAsync(
+        string workingDirectory,
+        params string[] arguments)
+    {
+        var startInfo = new ProcessStartInfo
+        {
+            FileName = "dotnet",
+            WorkingDirectory = workingDirectory,
+            RedirectStandardOutput = true,
+            RedirectStandardError = true,
+            UseShellExecute = false,
+            CreateNoWindow = true
+        };
+
+        startInfo.ArgumentList.Add(typeof(Program).Assembly.Location);
+        foreach (var argument in arguments)
+            startInfo.ArgumentList.Add(argument);
+
+        using var process = Process.Start(startInfo)
+            ?? throw new InvalidOperationException("Failed to start Cocodif.");
+
+        var stdoutTask = process.StandardOutput.ReadToEndAsync();
+        var stderrTask = process.StandardError.ReadToEndAsync();
+        await Task.WhenAll(stdoutTask, stderrTask);
+        await process.WaitForExitAsync();
+
+        return (process.ExitCode, stdoutTask.Result, stderrTask.Result);
     }
 
     private static async Task<string> CreateCoverageFileAsync(

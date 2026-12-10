@@ -131,7 +131,16 @@ public static class Program
             }
 
             var coverageFormat = ParseFormat(format);
-            var repoRoot = root?.FullName ?? Directory.GetCurrentDirectory();
+            var repoRoot = root?.FullName;
+            if (repoRoot is null && !string.IsNullOrWhiteSpace(baseRef))
+            {
+                // Use the same root for coverage normalization and for the diff
+                // so repository-relative git paths match coverage keys even when
+                // Cocodif runs from a subdirectory.
+                repoRoot = await GitDiffProvider.GetRepositoryRootAsync(Directory.GetCurrentDirectory());
+            }
+
+            repoRoot ??= Directory.GetCurrentDirectory();
             var normalizer = new PathNormalizer(repoRoot);
             var merger = new CoverageMerger();
 
