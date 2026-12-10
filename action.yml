@@ -95,52 +95,57 @@ runs:
     - name: Run Cocodif
       id: cocodif
       shell: bash
+      env:
+        INPUT_COVERAGE_FILES: ${{ inputs.coverage-files }}
+        INPUT_CHANGED_FILES: ${{ inputs.changed-files }}
+        INPUT_DIFF: ${{ inputs.diff }}
+        INPUT_FORMAT: ${{ inputs.format }}
+        INPUT_INCLUDE: ${{ inputs.include }}
+        INPUT_EXCLUDE: ${{ inputs.exclude }}
+        INPUT_TITLE: ${{ inputs.title }}
+        INPUT_OUTPUT_FORMAT: ${{ inputs.output-format }}
+        INPUT_FAIL_UNDER: ${{ inputs.fail-under }}
+        RUNNER_TEMP_DIR: ${{ runner.temp }}
+        WORKSPACE: ${{ github.workspace }}
       run: |
-        CHANGED_ARG=""
-        DIFF_ARG=""
-        if [ -n "${{ inputs.diff }}" ]; then
-          DIFF_ARG="--diff '${{ inputs.diff }}'"
-          if [ -n "${{ inputs.changed-files }}" ]; then
-            CHANGED_ARG="-f '${{ inputs.changed-files }}'"
+        ARGS=()
+        if [ -n "$INPUT_DIFF" ]; then
+          ARGS+=(--diff "$INPUT_DIFF")
+          if [ -n "$INPUT_CHANGED_FILES" ]; then
+            ARGS+=(-f "$INPUT_CHANGED_FILES")
           fi
-        elif [ -n "${{ inputs.changed-files }}" ]; then
-          CHANGED_ARG="-f '${{ inputs.changed-files }}'"
+        elif [ -n "$INPUT_CHANGED_FILES" ]; then
+          ARGS+=(-f "$INPUT_CHANGED_FILES")
         else
-          CHANGED_ARG="-f '${{ runner.temp }}/changed-files.txt'"
-          DIFF_ARG="--diff '${{ runner.temp }}/changed.diff'"
+          ARGS+=(-f "$RUNNER_TEMP_DIR/changed-files.txt")
+          ARGS+=(--diff "$RUNNER_TEMP_DIR/changed.diff")
         fi
 
-        FAIL_UNDER_ARG=""
-        if [ -n "${{ inputs.fail-under }}" ]; then
-          FAIL_UNDER_ARG="--fail-under ${{ inputs.fail-under }}"
+        if [ -n "$INPUT_FAIL_UNDER" ]; then
+          ARGS+=(--fail-under "$INPUT_FAIL_UNDER")
         fi
 
         # Expand coverage file glob
-        COVERAGE_ARGS=""
-        IFS=',' read -ra PATTERNS <<< "${{ inputs.coverage-files }}"
+        IFS=',' read -ra PATTERNS <<< "$INPUT_COVERAGE_FILES"
         for pattern in "${PATTERNS[@]}"; do
-          pattern=$(echo "$pattern" | xargs)
+          pattern=$(printf '%s' "$pattern" | sed 's/^[[:space:]]*//;s/[[:space:]]*$//')
           while IFS= read -r -d '' file; do
-            COVERAGE_ARGS="$COVERAGE_ARGS -c \"$file\""
+            ARGS+=(-c "$file")
           done < <(find . -path "$pattern" -type f -print0 2>/dev/null)
         done
 
-        OUTPUT_PATH="${{ runner.temp }}/cocodif-report.md"
-        OUTPUT_FORMAT_ARG="--output-format ${{ inputs.output-format }}"
+        OUTPUT_PATH="$RUNNER_TEMP_DIR/cocodif-report.md"
+        COMMON_ARGS=(
+          "${ARGS[@]}"
+          --format "$INPUT_FORMAT"
+          --include "$INPUT_INCLUDE"
+          --exclude "$INPUT_EXCLUDE"
+          --title "$INPUT_TITLE"
+          --root "$WORKSPACE"
+        )
 
         set +e
-        eval "Cocodif \
-          $COVERAGE_ARGS \
-          $CHANGED_ARG \
-          $DIFF_ARG \
-          --format ${{ inputs.format }} \
-          --include '${{ inputs.include }}' \
-          --exclude '${{ inputs.exclude }}' \
-          --title '${{ inputs.title }}' \
-          --root '${{ github.workspace }}' \
-          $OUTPUT_FORMAT_ARG \
-          -o \"$OUTPUT_PATH\" \
-          $FAIL_UNDER_ARG"
+        Cocodif "${COMMON_ARGS[@]}" --output-format "$INPUT_OUTPUT_FORMAT" -o "$OUTPUT_PATH"
         EXIT_CODE=$?
         set -e
 
@@ -153,27 +158,17 @@ runs:
 
         # Compute the overall diff-coverage percentage from a JSON report
         # so the coverage-percent output is populated.
-        case "${{ inputs.output-format }}" in
+        case "$INPUT_OUTPUT_FORMAT" in
           json)
             JSON_FILE="$OUTPUT_PATH"
             ;;
           both)
-            JSON_FILE="${{ runner.temp }}/cocodif-report.json"
+            JSON_FILE="$RUNNER_TEMP_DIR/cocodif-report.json"
             ;;
           markdown)
-            JSON_FILE="${{ runner.temp }}/cocodif-report.json"
+            JSON_FILE="$RUNNER_TEMP_DIR/cocodif-report.json"
             set +e
-            eval "Cocodif \
-              $COVERAGE_ARGS \
-              $CHANGED_ARG \
-              $DIFF_ARG \
-              --format ${{ inputs.format }} \
-              --include '${{ inputs.include }}' \
-              --exclude '${{ inputs.exclude }}' \
-              --title '${{ inputs.title }}' \
-              --root '${{ github.workspace }}' \
-              --output-format json \
-              -o \"$JSON_FILE\""
+            Cocodif "${COMMON_ARGS[@]}" --output-format json -o "$JSON_FILE"
             set -e
             ;;
         esac

@@ -49,6 +49,33 @@ public class GitDiffProviderTests
     }
 
     [Fact]
+    public async Task GetUnifiedDiffAsync_FromSubdirectory_EmitsPathsRelativeToThatRoot()
+    {
+        using var repo = TemporaryGitRepository.Create();
+        var baseRef = await repo.InitAsync(
+            ("src/A.cs", "one\n"),
+            ("src/other/B.cs", "one\n"),
+            ("root.txt", "one\n"));
+
+        await File.WriteAllTextAsync(Path.Combine(repo.Path, "src/A.cs"), "one\ntwo\n");
+        await File.WriteAllTextAsync(Path.Combine(repo.Path, "src/other/B.cs"), "one\ntwo\n");
+        await File.WriteAllTextAsync(Path.Combine(repo.Path, "root.txt"), "one\ntwo\n");
+        await repo.RunAsync("add", ".");
+        await repo.RunAsync("commit", "-q", "-m", "changes");
+
+        // Program uses the current directory as the coverage root when --root is
+        // omitted, so the diff must use the same relative paths.
+        var diff = await GitDiffProvider.GetUnifiedDiffAsync(
+            Path.Combine(repo.Path, "src"), baseRef);
+
+        var changedLines = UnifiedDiffParser.Parse(diff);
+        changedLines.ShouldContainKey("A.cs");
+        changedLines.ShouldContainKey("other/B.cs");
+        changedLines.ShouldNotContainKey("root.txt");
+        changedLines.Keys.ShouldNotContain(key => key.StartsWith("src/", StringComparison.Ordinal));
+    }
+
+    [Fact]
     public async Task GetUnifiedDiffAsync_ForcesParserPrefixes_WhenGitPrefixesAreDisabled()
     {
         using var repo = TemporaryGitRepository.Create();

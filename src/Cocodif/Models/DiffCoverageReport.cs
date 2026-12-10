@@ -18,20 +18,24 @@ public class DiffCoverageReport
     /// <summary>
     /// Human-readable description of the report's coverage scope.
     /// </summary>
-    public string ScopeDescription => IsDiffScoped
-        ? "diff"
-        : HasWholeFileFallback
-            ? Files.Any(f => f.Scope == CoverageScope.Diff) ? "mixed" : "whole file"
-            : "diff";
+    public string ScopeDescription => Files.Count == 0
+        ? "none"
+        : IsDiffScoped
+            ? "diff"
+            : HasWholeFileFallback
+                ? Files.Any(f => f.Scope == CoverageScope.Diff) ? "mixed" : "whole file"
+                : "diff";
 
     /// <summary>
     /// Label for the report's overall coverage line.
     /// </summary>
-    public string OverallCoverageLabel => IsDiffScoped
-        ? "Overall diff coverage"
-        : HasWholeFileFallback
-            ? Files.Any(f => f.Scope == CoverageScope.Diff)
-                ? "Overall coverage (mixed diff/whole-file scope)"
-                : "Overall coverage (whole file — no diff data)"
-            : "Overall diff coverage";
+    public string OverallCoverageLabel => Files.Count == 0
+        ? "Overall coverage (no matching files)"
+        : IsDiffScoped
+            ? "Overall diff coverage"
+            : HasWholeFileFallback
+                ? Files.Any(f => f.Scope == CoverageScope.Diff)
+                    ? "Overall coverage (mixed diff/whole-file scope)"
+                    : "Overall coverage (whole file — no diff data)"
+                : "Overall diff coverage";
 }

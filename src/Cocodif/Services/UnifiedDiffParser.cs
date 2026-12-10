@@ -192,6 +192,18 @@ public static partial class UnifiedDiffParser
                 case 'r':
                     bytes.Add((byte)'\r');
                     break;
+                case 'a':
+                    bytes.Add((byte)'\a');
+                    break;
+                case 'b':
+                    bytes.Add((byte)'\b');
+                    break;
+                case 'f':
+                    bytes.Add((byte)'\f');
+                    break;
+                case 'v':
+                    bytes.Add((byte)'\v');
+                    break;
                 case '"':
                     bytes.Add((byte)'"');
                     break;

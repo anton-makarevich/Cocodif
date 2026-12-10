@@ -1,4 +1,5 @@
 using System.Text.Json;
+using System.Xml.Linq;
 using Shouldly;
 using Xunit;
 
@@ -725,34 +726,27 @@ public class CliIntegrationTests
         params (int Line, int Visits)[] points)
     {
         var path = Path.Combine(Path.GetTempPath(), $"cov-{Guid.NewGuid():N}.xml");
-        var sequencePoints = string.Join(
-            Environment.NewLine,
-            points.Select(p => $"""        <SequencePoint vc="{p.Visits}" fileid="1" sl="{p.Line}" />"""));
 
-        await File.WriteAllTextAsync(path, $"""
-            <?xml version="1.0" encoding="utf-8"?>
-            <CoverageSession>
-              <Modules>
-                <Module>
-                  <Files>
-                    <File uid="1" fullPath="{fullPath}" />
-                  </Files>
-                  <Classes>
-                    <Class>
-                      <Methods>
-                        <Method>
-                          <SequencePoints>
-            {sequencePoints}
-                          </SequencePoints>
-                        </Method>
-                      </Methods>
-                    </Class>
-                  </Classes>
-                </Module>
-              </Modules>
-            </CoverageSession>
-            """);
+        var document = new XDocument(
+            new XDeclaration("1.0", "utf-8", null),
+            new XElement("CoverageSession",
+                new XElement("Modules",
+                    new XElement("Module",
+                        new XElement("Files",
+                            new XElement("File",
+                                new XAttribute("uid", "1"),
+                                new XAttribute("fullPath", fullPath))),
+                        new XElement("Classes",
+                            new XElement("Class",
+                                new XElement("Methods",
+                                    new XElement("Method",
+                                        new XElement("SequencePoints",
+                                            points.Select(p => new XElement("SequencePoint",
+                                                new XAttribute("vc", p.Visits),
+                                                new XAttribute("fileid", "1"),
+                                                new XAttribute("sl", p.Line))))))))))));
 
+        await File.WriteAllTextAsync(path, document.ToString());
         return path;
     }
 }

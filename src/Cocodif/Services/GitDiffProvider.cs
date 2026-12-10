@@ -31,6 +31,9 @@ public static class GitDiffProvider
         // depend on the repository's diff.noprefix/diff.srcPrefix/diff.dstPrefix.
         startInfo.ArgumentList.Add("--src-prefix=a/");
         startInfo.ArgumentList.Add("--dst-prefix=b/");
+        // Emit paths relative to the root used for coverage normalization, so
+        // running from a subdirectory without --root still matches file keys.
+        startInfo.ArgumentList.Add("--relative");
         startInfo.ArgumentList.Add("HEAD");
 
         using var process = Process.Start(startInfo)

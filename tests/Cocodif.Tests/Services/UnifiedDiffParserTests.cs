@@ -368,6 +368,20 @@ public class UnifiedDiffParserTests
     }
 
     [Fact]
+    public void Parse_QuotedPathWithControlEscapes_IsUnescaped()
+    {
+        // Git escapes BEL, backspace, form feed and vertical tab as \a, \b, \f, \v.
+        const string diff = "--- \"a/src/Ctrl\\a\\b\\f\\v.cs\"\n" +
+                            "+++ \"b/src/Ctrl\\a\\b\\f\\v.cs\"\n" +
+                            "@@ -1,0 +2,1 @@\n" +
+                            "+changed\n";
+
+        var result = UnifiedDiffParser.Parse(diff);
+
+        result.Keys.ShouldBe(["src/Ctrl\a\b\f\v.cs"]);
+    }
+
+    [Fact]
     public void Parse_QuotedPathWithUnknownEscape_KeepsFollowingCharacter()
     {
         const string diff = "--- \"a/src/Caf\\q.cs\"\n" +

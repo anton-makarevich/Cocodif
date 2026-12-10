@@ -14,8 +14,8 @@ public class DiffCoverageReportTests
         report.Files.ShouldBeEmpty();
         report.IsDiffScoped.ShouldBeFalse();
         report.HasWholeFileFallback.ShouldBeFalse();
-        report.ScopeDescription.ShouldBe("diff");
-        report.OverallCoverageLabel.ShouldBe("Overall diff coverage");
+        report.ScopeDescription.ShouldBe("none");
+        report.OverallCoverageLabel.ShouldBe("Overall coverage (no matching files)");
     }
 
     [Fact]
