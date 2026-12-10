@@ -1,0 +1,82 @@
+using Sanet.Cocodif.Services;
+using Shouldly;
+using Xunit;
+
+namespace Sanet.Cocodif.Tests.Services;
+
+public class GitDiffProviderTests
+{
+    [Fact]
+    public async Task GetUnifiedDiffAsync_EmptyBaseRef_ThrowsArgumentException()
+    {
+        await Should.ThrowAsync<ArgumentException>(
+            () => GitDiffProvider.GetUnifiedDiffAsync(Path.GetTempPath(), "  "));
+    }
+
+    [Fact]
+    public async Task GetUnifiedDiffAsync_ReturnsDiffOfCommittedChanges()
+    {
+        using var repo = TemporaryGitRepository.Create();
+        var baseRef = await repo.InitAsync(("hello.txt", "one\n"));
+
+        // Commit the change so the diff is base..HEAD rather than the working tree.
+        await File.WriteAllTextAsync(Path.Combine(repo.Path, "hello.txt"), "one\ntwo\n");
+        await repo.RunAsync("add", ".");
+        await repo.RunAsync("commit", "-q", "-m", "append line");
+
+        var diff = await GitDiffProvider.GetUnifiedDiffAsync(repo.Path, baseRef);
+
+        diff.ShouldContain("+++ b/hello.txt");
+        diff.ShouldContain("+two");
+
+        var changedLines = UnifiedDiffParser.Parse(diff);
+        changedLines.ShouldContainKey("hello.txt");
+        changedLines["hello.txt"].ShouldContain(2);
+    }
+
+    [Fact]
+    public async Task GetUnifiedDiffAsync_UncommittedChanges_AreNotIncluded()
+    {
+        using var repo = TemporaryGitRepository.Create();
+        var baseRef = await repo.InitAsync(("hello.txt", "one\n"));
+
+        // The provider compares base..HEAD, so uncommitted edits must not appear.
+        await File.WriteAllTextAsync(Path.Combine(repo.Path, "hello.txt"), "one\ntwo\n");
+
+        var diff = await GitDiffProvider.GetUnifiedDiffAsync(repo.Path, baseRef);
+
+        diff.ShouldNotContain("+two");
+    }
+
+    [Fact]
+    public async Task GetUnifiedDiffAsync_InvalidBaseRef_ThrowsWithGitError()
+    {
+        using var repo = TemporaryGitRepository.Create();
+        await repo.InitAsync(("hello.txt", "one\n"));
+
+        var ex = await Should.ThrowAsync<InvalidOperationException>(
+            () => GitDiffProvider.GetUnifiedDiffAsync(repo.Path, "ref-that-does-not-exist"));
+
+        ex.Message.ShouldContain("git diff failed");
+        ex.Message.ShouldContain("ref-that-does-not-exist");
+    }
+
+    [Fact]
+    public async Task GetUnifiedDiffAsync_NotARepository_ThrowsInvalidOperationException()
+    {
+        var directory = Path.Combine(Path.GetTempPath(), $"cocodif-not-a-repo-{Guid.NewGuid():N}");
+        Directory.CreateDirectory(directory);
+
+        try
+        {
+            var ex = await Should.ThrowAsync<InvalidOperationException>(
+                () => GitDiffProvider.GetUnifiedDiffAsync(directory, "HEAD"));
+
+            ex.Message.ShouldContain("git diff failed");
+        }
+        finally
+        {
+            Directory.Delete(directory, true);
+        }
+    }
+}

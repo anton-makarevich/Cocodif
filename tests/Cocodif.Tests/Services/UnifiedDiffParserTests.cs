@@ -175,6 +175,23 @@ public class UnifiedDiffParserTests
     }
 
     [Fact]
+    public void Parse_NoNewlineMarkerInsideHunk_IsSkipped()
+    {
+        const string diff = "--- a/src/A.cs\n" +
+                            "+++ b/src/A.cs\n" +
+                            "@@ -1,2 +1,2 @@\n" +
+                            "-old\n" +
+                            "\\ No newline at end of file\n" +
+                            "+new\n" +
+                            "+another\n" +
+                            "\\ No newline at end of file\n";
+
+        var result = UnifiedDiffParser.Parse(diff);
+
+        result["src/A.cs"].ShouldBe([1, 2]);
+    }
+
+    [Fact]
     public void Parse_ContextLinesDoNotCountAsAddedLines()
     {
         const string diff = """
@@ -190,5 +207,206 @@ public class UnifiedDiffParserTests
 
         // Context starts at 10, the added line is the second new-side line.
         result["src/A.cs"].ShouldBe([11]);
+    }
+
+    [Fact]
+    public void Parse_HunkHeaderWithoutCounts_DefaultsToOneLine()
+    {
+        const string diff = """
+            --- a/src/A.cs
+            +++ b/src/A.cs
+            @@ -4 +4 @@
+            -old
+            +new
+            """;
+
+        var result = UnifiedDiffParser.Parse(diff);
+
+        result["src/A.cs"].ShouldBe([4]);
+    }
+
+    [Fact]
+    public void Parse_PathWithTabTimestamp_IsTrimmed()
+    {
+        const string diff = "--- a/src/A.cs\t2024-01-01 00:00:00\n" +
+                            "+++ b/src/A.cs\t2024-01-01 00:00:00\n" +
+                            "@@ -1,0 +2,1 @@\n" +
+                            "+changed\n";
+
+        var result = UnifiedDiffParser.Parse(diff);
+
+        result.Keys.ShouldBe(["src/A.cs"]);
+    }
+
+    [Fact]
+    public void Parse_WindowsStylePath_IsNormalized()
+    {
+        const string diff = """
+            --- a/src\Sub\A.cs
+            +++ b/src\Sub\A.cs
+            @@ -1,0 +2,1 @@
+            +changed
+            """;
+
+        var result = UnifiedDiffParser.Parse(diff);
+
+        result.Keys.ShouldBe(["src/Sub/A.cs"]);
+    }
+
+    [Fact]
+    public void Parse_DotSlashAndLeadingSlashPaths_AreNormalized()
+    {
+        const string diff = """
+            --- a/./src/A.cs
+            +++ b/./src/A.cs
+            @@ -1,0 +2,1 @@
+            +a
+            --- a//src/B.cs
+            +++ b//src/B.cs
+            @@ -1,0 +2,1 @@
+            +b
+            """;
+
+        var result = UnifiedDiffParser.Parse(diff);
+
+        result.ShouldContainKey("src/A.cs");
+        result.ShouldContainKey("src/B.cs");
+    }
+
+    [Fact]
+    public void Parse_QuotedPathWithEscapedQuote_IsUnescaped()
+    {
+        const string diff = "--- \"a/src/With\\\"Quote.cs\"\n" +
+                            "+++ \"b/src/With\\\"Quote.cs\"\n" +
+                            "@@ -1,0 +2,1 @@\n" +
+                            "+changed\n";
+
+        var result = UnifiedDiffParser.Parse(diff);
+
+        result.Keys.ShouldBe(["src/With\"Quote.cs"]);
+    }
+
+    [Fact]
+    public void Parse_QuotedPathWithEscapedBackslash_IsNormalized()
+    {
+        const string diff = "--- \"a/src/Back\\\\Slash.cs\"\n" +
+                            "+++ \"b/src/Back\\\\Slash.cs\"\n" +
+                            "@@ -1,0 +2,1 @@\n" +
+                            "+changed\n";
+
+        var result = UnifiedDiffParser.Parse(diff);
+
+        // The unescaped backslash is treated as a path separator.
+        result.Keys.ShouldBe(["src/Back/Slash.cs"]);
+    }
+
+    [Fact]
+    public void Parse_QuotedPathWithControlCharacters_IsUnescaped()
+    {
+        const string diff = "--- \"a/src/Line\\nBreak.cs\"\n" +
+                            "+++ \"b/src/Line\\nBreak.cs\"\n" +
+                            "@@ -1,0 +2,1 @@\n" +
+                            "+changed\n";
+
+        var result = UnifiedDiffParser.Parse(diff);
+
+        result.Keys.ShouldBe(["src/Line\nBreak.cs"]);
+    }
+
+    [Fact]
+    public void Parse_QuotedPathWithCarriageReturn_IsUnescaped()
+    {
+        const string diff = "--- \"a/src/Line\\rBreak.cs\"\n" +
+                            "+++ \"b/src/Line\\rBreak.cs\"\n" +
+                            "@@ -1,0 +2,1 @@\n" +
+                            "+changed\n";
+
+        var result = UnifiedDiffParser.Parse(diff);
+
+        result.Keys.ShouldBe(["src/Line\rBreak.cs"]);
+    }
+
+    [Fact]
+    public void Parse_QuotedPathWithUnknownEscape_KeepsFollowingCharacter()
+    {
+        const string diff = "--- \"a/src/Caf\\q.cs\"\n" +
+                            "+++ \"b/src/Caf\\q.cs\"\n" +
+                            "@@ -1,0 +2,1 @@\n" +
+                            "+changed\n";
+
+        var result = UnifiedDiffParser.Parse(diff);
+
+        result.Keys.ShouldBe(["src/Cafq.cs"]);
+    }
+
+    [Fact]
+    public void Parse_UnterminatedQuotedPath_DoesNotThrow()
+    {
+        const string diff = "--- \"a/src/Broken.cs\n" +
+                            "+++ \"b/src/Broken.cs\n" +
+                            "@@ -1,0 +2,1 @@\n" +
+                            "+changed\n";
+
+        var result = UnifiedDiffParser.Parse(diff);
+
+        result.Keys.ShouldHaveSingleItem().ShouldContain("Broken.cs");
+    }
+
+    [Fact]
+    public void Parse_MalformedHunkHeader_IsIgnored()
+    {
+        const string diff = """
+            --- a/src/A.cs
+            +++ b/src/A.cs
+            @@ this is not a hunk header @@
+            +not a changed line
+            """;
+
+        var result = UnifiedDiffParser.Parse(diff);
+
+        result.ShouldContainKey("src/A.cs");
+        result["src/A.cs"].ShouldBeEmpty();
+    }
+
+    [Fact]
+    public void Parse_HunkEndsAtBlankLine_AndParsingResumes()
+    {
+        const string diff = """
+            --- a/src/A.cs
+            +++ b/src/A.cs
+            @@ -1,3 +1,3 @@
+            +one
+
+            +++ b/src/B.cs
+            @@ -1,0 +2,1 @@
+            +b
+            """;
+
+        var result = UnifiedDiffParser.Parse(diff);
+
+        result["src/A.cs"].ShouldBe([1]);
+        result["src/B.cs"].ShouldBe([2]);
+    }
+
+    [Fact]
+    public void Parse_UnexpectedLineEndsHunk_AndParsingResumes()
+    {
+        const string diff = """
+            --- a/src/A.cs
+            +++ b/src/A.cs
+            @@ -1,5 +1,5 @@
+            +one
+            diff --git a/src/B.cs b/src/B.cs
+            --- a/src/B.cs
+            +++ b/src/B.cs
+            @@ -5,0 +6,2 @@
+            +b1
+            +b2
+            """;
+
+        var result = UnifiedDiffParser.Parse(diff);
+
+        result["src/A.cs"].ShouldBe([1]);
+        result["src/B.cs"].ShouldBe([6, 7]);
     }
 }

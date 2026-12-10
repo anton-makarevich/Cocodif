@@ -1,3 +1,4 @@
+using System.Text.Json;
 using Shouldly;
 using Xunit;
 
@@ -476,5 +477,282 @@ public class CliIntegrationTests
             "origin/main");
 
         result.ShouldBe(2);
+    }
+
+    [Fact]
+    public async Task RunAsync_InvalidOutputFormat_ReturnsExitCode2()
+    {
+        var covPath = await CreateCoverageFileAsync("/repo/src/A.cs", (1, 1));
+        var changedPath = Path.Combine(Path.GetTempPath(), $"changed-{Guid.NewGuid():N}.txt");
+        await File.WriteAllTextAsync(changedPath, "src/A.cs");
+
+        try
+        {
+            var result = await Program.RunAsync(
+                [new FileInfo(covPath)],
+                "auto",
+                new FileInfo(changedPath),
+                new DirectoryInfo("/repo"),
+                "**/*",
+                "",
+                "Test",
+                "xml",
+                null,
+                null);
+
+            result.ShouldBe(2);
+        }
+        finally
+        {
+            File.Delete(covPath);
+            File.Delete(changedPath);
+        }
+    }
+
+    [Fact]
+    public async Task RunAsync_JsonOutput_WritesJsonReport()
+    {
+        var guid = Guid.NewGuid().ToString("N");
+        var covPath = await CreateCoverageFileAsync("/repo/src/A.cs", (1, 1));
+        var changedPath = Path.Combine(Path.GetTempPath(), $"changed-{guid}.txt");
+        var outputPath = Path.Combine(Path.GetTempPath(), $"report-{guid}.json");
+        await File.WriteAllTextAsync(changedPath, "src/A.cs");
+
+        try
+        {
+            var result = await Program.RunAsync(
+                [new FileInfo(covPath)],
+                "auto",
+                new FileInfo(changedPath),
+                new DirectoryInfo("/repo"),
+                "**/*",
+                "",
+                "Test",
+                "json",
+                new FileInfo(outputPath),
+                null);
+
+            result.ShouldBe(0);
+
+            var doc = JsonDocument.Parse(await File.ReadAllTextAsync(outputPath));
+            doc.RootElement.GetProperty("title").GetString().ShouldBe("Test");
+            doc.RootElement.GetProperty("summary").GetProperty("scope").GetString()
+                .ShouldBe("whole file");
+            doc.RootElement.GetProperty("files")[0].GetProperty("path").GetString()
+                .ShouldBe("src/A.cs");
+        }
+        finally
+        {
+            File.Delete(covPath);
+            File.Delete(changedPath);
+            File.Delete(outputPath);
+        }
+    }
+
+    [Fact]
+    public async Task RunAsync_BothOutput_WritesMarkdownAndJsonFiles()
+    {
+        var guid = Guid.NewGuid().ToString("N");
+        var covPath = await CreateCoverageFileAsync("/repo/src/A.cs", (1, 1));
+        var changedPath = Path.Combine(Path.GetTempPath(), $"changed-{guid}.txt");
+        var outputPath = Path.Combine(Path.GetTempPath(), $"report-{guid}.out");
+        var markdownPath = Path.ChangeExtension(outputPath, ".md");
+        var jsonPath = Path.ChangeExtension(outputPath, ".json");
+        await File.WriteAllTextAsync(changedPath, "src/A.cs");
+
+        try
+        {
+            var result = await Program.RunAsync(
+                [new FileInfo(covPath)],
+                "auto",
+                new FileInfo(changedPath),
+                new DirectoryInfo("/repo"),
+                "**/*",
+                "",
+                "Test",
+                "both",
+                new FileInfo(outputPath),
+                null);
+
+            result.ShouldBe(0);
+            File.Exists(markdownPath).ShouldBeTrue();
+            File.Exists(jsonPath).ShouldBeTrue();
+            (await File.ReadAllTextAsync(markdownPath)).ShouldContain("src/A.cs");
+            JsonDocument.Parse(await File.ReadAllTextAsync(jsonPath))
+                .RootElement.GetProperty("title").GetString().ShouldBe("Test");
+        }
+        finally
+        {
+            File.Delete(covPath);
+            File.Delete(changedPath);
+            File.Delete(markdownPath);
+            File.Delete(jsonPath);
+        }
+    }
+
+    [Fact]
+    public async Task RunAsync_WithBase_ComputesPatchCoverageFromGitDiff()
+    {
+        using var repo = TemporaryGitRepository.Create();
+        var baseRef = await repo.InitAsync(("src/A.cs", "line one\n"));
+
+        // Add a new line to the committed history so it becomes part of the diff.
+        await File.WriteAllTextAsync(Path.Combine(repo.Path, "src/A.cs"), "line one\nline two\n");
+        await repo.RunAsync("add", ".");
+        await repo.RunAsync("commit", "-q", "-m", "add line");
+
+        var guid = Guid.NewGuid().ToString("N");
+        var covPath = await CreateCoverageFileAsync(
+            Path.Combine(repo.Path, "src/A.cs"), (2, 1));
+        var outputPath = Path.Combine(Path.GetTempPath(), $"report-{guid}.md");
+
+        try
+        {
+            var result = await Program.RunAsync(
+                [new FileInfo(covPath)],
+                "auto",
+                null,
+                new DirectoryInfo(repo.Path),
+                "**/*",
+                "",
+                "Test",
+                "markdown",
+                new FileInfo(outputPath),
+                100.0,
+                null,
+                baseRef);
+
+            result.ShouldBe(0);
+
+            var content = await File.ReadAllTextAsync(outputPath);
+            content.ShouldContain("src/A.cs");
+            content.ShouldContain("Overall diff coverage**: 100.0%");
+        }
+        finally
+        {
+            File.Delete(covPath);
+            File.Delete(outputPath);
+        }
+    }
+
+    [Fact]
+    public async Task RunAsync_InvalidBaseRef_ReturnsExitCode1()
+    {
+        using var repo = TemporaryGitRepository.Create();
+        await repo.InitAsync(("src/A.cs", "line one\n"));
+
+        var result = await Program.RunAsync(
+            [],
+            "auto",
+            null,
+            new DirectoryInfo(repo.Path),
+            "**/*",
+            "",
+            "Test",
+            "markdown",
+            null,
+            null,
+            null,
+            "ref-that-does-not-exist");
+
+        result.ShouldBe(1);
+    }
+
+    [Fact]
+    public async Task RunAsync_BlankBaseRefWithoutChangedFiles_ReturnsExitCode2()
+    {
+        var result = await Program.RunAsync(
+            [],
+            "auto",
+            null,
+            null,
+            "**/*",
+            "",
+            "Test",
+            "markdown",
+            null,
+            null,
+            null,
+            "   ");
+
+        result.ShouldBe(2);
+    }
+
+    [Fact]
+    public async Task Main_WithDiffArgument_GeneratesReport()
+    {
+        var guid = Guid.NewGuid().ToString("N");
+        var covPath = await CreateCoverageFileAsync("/repo/src/A.cs", (10, 1), (11, 0));
+        var diffPath = Path.Combine(Path.GetTempPath(), $"changes-{guid}.diff");
+        var outputPath = Path.Combine(Path.GetTempPath(), $"report-{guid}.md");
+
+        await File.WriteAllTextAsync(diffPath, """
+            diff --git a/src/A.cs b/src/A.cs
+            --- a/src/A.cs
+            +++ b/src/A.cs
+            @@ -9,0 +10,2 @@
+            +changed one
+            +changed two
+            """);
+
+        try
+        {
+            var exitCode = await Program.Main(
+            [
+                "--coverage", covPath,
+                "--diff", diffPath,
+                "--root", "/repo",
+                "--title", "CLI",
+                "--output", outputPath
+            ]);
+
+            exitCode.ShouldBe(0);
+
+            var content = await File.ReadAllTextAsync(outputPath);
+            content.ShouldContain("src/A.cs");
+            content.ShouldContain("Overall diff coverage**: 50.0%");
+        }
+        finally
+        {
+            File.Delete(covPath);
+            File.Delete(diffPath);
+            File.Delete(outputPath);
+        }
+    }
+
+    private static async Task<string> CreateCoverageFileAsync(
+        string fullPath,
+        params (int Line, int Visits)[] points)
+    {
+        var path = Path.Combine(Path.GetTempPath(), $"cov-{Guid.NewGuid():N}.xml");
+        var sequencePoints = string.Join(
+            Environment.NewLine,
+            points.Select(p => $"""        <SequencePoint vc="{p.Visits}" fileid="1" sl="{p.Line}" />"""));
+
+        await File.WriteAllTextAsync(path, $"""
+            <?xml version="1.0" encoding="utf-8"?>
+            <CoverageSession>
+              <Modules>
+                <Module>
+                  <Files>
+                    <File uid="1" fullPath="{fullPath}" />
+                  </Files>
+                  <Classes>
+                    <Class>
+                      <Methods>
+                        <Method>
+                          <SequencePoints>
+            {sequencePoints}
+                          </SequencePoints>
+                        </Method>
+                      </Methods>
+                    </Class>
+                  </Classes>
+                </Module>
+              </Modules>
+            </CoverageSession>
+            """);
+
+        return path;
     }
 }
