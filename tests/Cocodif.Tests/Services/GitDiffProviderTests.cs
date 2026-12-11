@@ -101,6 +101,25 @@ public class GitDiffProviderTests
     }
 
     [Fact]
+    public async Task GetRepositoryPrefixAsync_NotARepository_ThrowsInvalidOperationException()
+    {
+        var directory = Path.Combine(Path.GetTempPath(), $"cocodif-not-a-repo-{Guid.NewGuid():N}");
+        Directory.CreateDirectory(directory);
+
+        try
+        {
+            var ex = await Should.ThrowAsync<InvalidOperationException>(
+                () => GitDiffProvider.GetRepositoryPrefixAsync(directory));
+
+            ex.Message.ShouldContain("git rev-parse failed");
+        }
+        finally
+        {
+            Directory.Delete(directory, true);
+        }
+    }
+
+    [Fact]
     public async Task GetUnifiedDiffAsync_FromSubdirectory_EmitsRepositoryRelativePaths()
     {
         using var repo = TemporaryGitRepository.Create();

@@ -41,6 +41,14 @@ public class PathNormalizerTests
     }
 
     [Fact]
+    public void Normalize_FilesystemRoot_ReturnsPathWithoutLeadingSeparator()
+    {
+        var normalizer = new PathNormalizer("/");
+        var result = normalizer.Normalize("/etc/hosts");
+        result.ShouldBe("etc/hosts");
+    }
+
+    [Fact]
     public void Normalize_SiblingWithSharedPrefix_IsNotTreatedAsInsideRoot()
     {
         var normalizer = new PathNormalizer("/home/user/repo");

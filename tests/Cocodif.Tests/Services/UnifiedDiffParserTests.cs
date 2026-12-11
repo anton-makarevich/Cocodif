@@ -408,6 +408,21 @@ public class UnifiedDiffParserTests
     }
 
     [Fact]
+    public void Parse_QuotedPathWithOnlyEscapedClosingQuote_IsNotTreatedAsTerminated()
+    {
+        // The trailing quote is escaped, so there is no real closing quote. The
+        // parser must not mistake it for the end of the path.
+        const string diff = "--- \"a/src/Escaped\\\"\n" +
+                            "+++ \"b/src/Escaped\\\"\n" +
+                            "@@ -1,0 +2,1 @@\n" +
+                            "+changed\n";
+
+        var result = UnifiedDiffParser.Parse(diff);
+
+        result.Keys.ShouldHaveSingleItem().ShouldContain("Escaped");
+    }
+
+    [Fact]
     public void Parse_MalformedHunkHeader_IsIgnored()
     {
         const string diff = """

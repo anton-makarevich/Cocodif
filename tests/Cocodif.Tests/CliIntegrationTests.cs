@@ -962,6 +962,126 @@ public class CliIntegrationTests
         }
     }
 
+    [Fact]
+    public async Task RunAsync_ExplicitOpenCoverFormat_ParsesOpenCoverFile()
+    {
+        var guid = Guid.NewGuid().ToString("N");
+        var covPath = await CreateCoverageFileAsync("/repo/src/A.cs", (1, 1), (2, 0));
+        var changedPath = Path.Combine(Path.GetTempPath(), $"changed-{guid}.txt");
+        var outputPath = Path.Combine(Path.GetTempPath(), $"report-{guid}.md");
+        await File.WriteAllTextAsync(changedPath, "src/A.cs");
+
+        try
+        {
+            var result = await Program.RunAsync(
+                [new FileInfo(covPath)],
+                "opencover",
+                new FileInfo(changedPath),
+                new DirectoryInfo("/repo"),
+                "**/*",
+                "",
+                "Test",
+                "markdown",
+                new FileInfo(outputPath),
+                50.0);
+
+            result.ShouldBe(0);
+
+            var content = await File.ReadAllTextAsync(outputPath);
+            content.ShouldContain("src/A.cs");
+            content.ShouldContain("50.0%");
+        }
+        finally
+        {
+            File.Delete(covPath);
+            File.Delete(changedPath);
+            File.Delete(outputPath);
+        }
+    }
+
+    [Fact]
+    public async Task RunAsync_ExplicitCoberturaFormat_ParsesCoberturaFile()
+    {
+        var guid = Guid.NewGuid().ToString("N");
+        var covPath = Path.Combine(Path.GetTempPath(), $"cov-{guid}.xml");
+        var changedPath = Path.Combine(Path.GetTempPath(), $"changed-{guid}.txt");
+        var outputPath = Path.Combine(Path.GetTempPath(), $"report-{guid}.md");
+
+        await File.WriteAllTextAsync(covPath, """
+            <?xml version="1.0" encoding="utf-8"?>
+            <coverage version="1.9">
+              <packages>
+                <package name="App">
+                  <classes>
+                    <class name="A" filename="/repo/src/A.cs">
+                      <lines>
+                        <line number="1" hits="1" />
+                        <line number="2" hits="0" />
+                      </lines>
+                    </class>
+                  </classes>
+                </package>
+              </packages>
+            </coverage>
+            """);
+
+        await File.WriteAllTextAsync(changedPath, "src/A.cs");
+
+        try
+        {
+            var result = await Program.RunAsync(
+                [new FileInfo(covPath)],
+                "cobertura",
+                new FileInfo(changedPath),
+                new DirectoryInfo("/repo"),
+                "**/*",
+                "",
+                "Test",
+                "markdown",
+                new FileInfo(outputPath),
+                50.0);
+
+            result.ShouldBe(0);
+
+            var content = await File.ReadAllTextAsync(outputPath);
+            content.ShouldContain("src/A.cs");
+            content.ShouldContain("50.0%");
+        }
+        finally
+        {
+            File.Delete(covPath);
+            File.Delete(changedPath);
+            File.Delete(outputPath);
+        }
+    }
+
+    [Fact]
+    public async Task Main_WithoutOutput_WritesReportToStandardOutput()
+    {
+        var guid = Guid.NewGuid().ToString("N");
+        var covPath = await CreateCoverageFileAsync("/repo/src/A.cs", (1, 1));
+        var changedPath = Path.Combine(Path.GetTempPath(), $"changed-{guid}.txt");
+        await File.WriteAllTextAsync(changedPath, "src/A.cs");
+
+        try
+        {
+            var (exitCode, stdout, stderr) = await RunCliAsync(
+                Directory.GetCurrentDirectory(),
+                "-c", covPath,
+                "-f", changedPath,
+                "--root", "/repo");
+
+            exitCode.ShouldBe(0, stderr);
+            stdout.ShouldContain("src/A.cs");
+            stdout.ShouldContain("Overall coverage");
+        }
+        finally
+        {
+            File.Delete(covPath);
+            File.Delete(changedPath);
+        }
+    }
+
     private static Task<(int ExitCode, string Stdout, string Stderr)> RunCliAsync(
         string workingDirectory,
         params string[] arguments)
