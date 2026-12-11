@@ -861,8 +861,115 @@ public class CliIntegrationTests
         }
     }
 
+    [Fact]
+    public async Task RunAsync_WithBaseAndSymlinkedRoot_AcceptsPhysicalCoveragePaths()
+    {
+        if (OperatingSystem.IsWindows())
+            return; // Creating symlinks requires elevated privileges on Windows.
+
+        using var repo = TemporaryGitRepository.Create();
+        var baseRef = await repo.InitAsync(("a/b/sub/X.cs", "one\n"));
+
+        await File.WriteAllTextAsync(Path.Combine(repo.Path, "a/b/sub/X.cs"), "one\ntwo\n");
+        await repo.RunAsync("add", ".");
+        await repo.RunAsync("commit", "-q", "-m", "add line");
+
+        var linkPath = Path.Combine(repo.Path, "link");
+        Directory.CreateSymbolicLink(linkPath, Path.Combine(repo.Path, "a", "b"));
+
+        // Coverage uses the physical spelling while --root uses the symlink.
+        var canonicalRoot = (await repo.RunAsync("rev-parse", "--show-toplevel")).Trim();
+        var covPath = await CreateCoverageFileAsync(
+            Path.Combine(canonicalRoot, "a/b/sub/X.cs"), (2, 0));
+        var outputPath = Path.Combine(Path.GetTempPath(), $"report-{Guid.NewGuid():N}.md");
+
+        try
+        {
+            var result = await Program.RunAsync(
+                [new FileInfo(covPath)],
+                "auto",
+                null,
+                new DirectoryInfo(linkPath),
+                "**/*",
+                "",
+                "Test",
+                "markdown",
+                new FileInfo(outputPath),
+                80.0,
+                null,
+                baseRef);
+
+            result.ShouldBe(1);
+
+            var content = await File.ReadAllTextAsync(outputPath);
+            content.ShouldContain("| `sub/X.cs` | diff | 1 | 2 | 0.0% |");
+            content.ShouldContain("Overall diff coverage**: 0.0%");
+        }
+        finally
+        {
+            File.Delete(covPath);
+            File.Delete(outputPath);
+        }
+    }
+
+    [Fact]
+    public async Task Main_WithInheritedGitDirectory_UsesRequestedRepository()
+    {
+        using var repoA = TemporaryGitRepository.Create();
+        await repoA.InitAsync(("src/A.cs", "one\n"));
+        await File.WriteAllTextAsync(Path.Combine(repoA.Path, "src/A.cs"), "one\ntwo\n");
+        await repoA.RunAsync("add", ".");
+        await repoA.RunAsync("commit", "-q", "-m", "change");
+
+        using var repoB = TemporaryGitRepository.Create();
+        await repoB.InitAsync(("other.txt", "one\n"));
+        await File.WriteAllTextAsync(Path.Combine(repoB.Path, "other.txt"), "one\ntwo\n");
+        await repoB.RunAsync("add", ".");
+        await repoB.RunAsync("commit", "-q", "-m", "change");
+
+        var covPath = await CreateCoverageFileAsync(
+            Path.Combine(repoA.Path, "src/A.cs"), (2, 0));
+        var outputPath = Path.Combine(Path.GetTempPath(), $"report-{Guid.NewGuid():N}.md");
+
+        var environment = new Dictionary<string, string>
+        {
+            ["GIT_DIR"] = Path.Combine(repoB.Path, ".git"),
+            ["GIT_WORK_TREE"] = repoB.Path
+        };
+
+        try
+        {
+            var (exitCode, _, stderr) = await RunCliAsync(
+                repoA.Path,
+                environment,
+                "-c", covPath,
+                "--base", "HEAD~1",
+                "--root", repoA.Path,
+                "--fail-under", "80",
+                "-o", outputPath);
+
+            // The inherited repository location must not replace --root's repo.
+            exitCode.ShouldBe(1, stderr);
+
+            var content = await File.ReadAllTextAsync(outputPath);
+            content.ShouldContain("| `src/A.cs` | diff | 1 | 2 | 0.0% |");
+            content.ShouldContain("Overall diff coverage**: 0.0%");
+        }
+        finally
+        {
+            File.Delete(covPath);
+            File.Delete(outputPath);
+        }
+    }
+
+    private static Task<(int ExitCode, string Stdout, string Stderr)> RunCliAsync(
+        string workingDirectory,
+        params string[] arguments)
+        => RunCliAsync(workingDirectory, null, arguments);
+
     private static async Task<(int ExitCode, string Stdout, string Stderr)> RunCliAsync(
         string workingDirectory,
+        IReadOnlyDictionary<string, string>? environment,
         params string[] arguments)
     {
         var startInfo = new ProcessStartInfo
@@ -874,6 +981,12 @@ public class CliIntegrationTests
             UseShellExecute = false,
             CreateNoWindow = true
         };
+
+        if (environment is not null)
+        {
+            foreach (var (key, value) in environment)
+                startInfo.Environment[key] = value;
+        }
 
         startInfo.ArgumentList.Add(typeof(Program).Assembly.Location);
         foreach (var argument in arguments)

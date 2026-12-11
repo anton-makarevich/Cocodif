@@ -150,10 +150,10 @@ public static class Program
                 }
             }
 
-            // Keep the requested spelling for coverage normalization; only the
-            // Git diff paths are rebased onto the physical root.
+            // Keep the requested spelling for coverage normalization; accept the
+            // physical alias too, since coverage paths may use either spelling.
             var repoRoot = requestedRoot ?? gitRoot ?? Directory.GetCurrentDirectory();
-            var normalizer = new PathNormalizer(repoRoot);
+            var normalizer = new PathNormalizer(repoRoot, physicalRoot);
             var merger = new CoverageMerger();
 
             foreach (var file in coverageFiles)

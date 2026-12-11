@@ -33,6 +33,11 @@ internal sealed class TemporaryGitRepository : IDisposable
 
         startInfo.ArgumentList.Add("-C");
         startInfo.ArgumentList.Add(Path);
+
+        // -C does not override repository-location variables inherited from the
+        // parent process; remove them so the helper always targets this repo.
+        startInfo.Environment.Remove("GIT_DIR");
+        startInfo.Environment.Remove("GIT_WORK_TREE");
         foreach (var argument in arguments)
             startInfo.ArgumentList.Add(argument);
 

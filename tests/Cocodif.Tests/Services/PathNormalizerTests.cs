@@ -29,4 +29,22 @@ public class PathNormalizerTests
         var result = normalizer.Normalize("/tmp/some-other/file.cs");
         result.ShouldBe("file.cs");
     }
+
+    [Fact]
+    public void Normalize_AlternateRootSpelling_ReturnsSameRelativePath()
+    {
+        // /home/user/link is a symlink to /home/user/physical.
+        var normalizer = new PathNormalizer("/home/user/link", "/home/user/physical");
+
+        normalizer.Normalize("/home/user/link/sub/Program.cs").ShouldBe("sub/Program.cs");
+        normalizer.Normalize("/home/user/physical/sub/Program.cs").ShouldBe("sub/Program.cs");
+    }
+
+    [Fact]
+    public void Normalize_SiblingWithSharedPrefix_IsNotTreatedAsInsideRoot()
+    {
+        var normalizer = new PathNormalizer("/home/user/repo");
+        var result = normalizer.Normalize("/home/user/repo-other/file.cs");
+        result.ShouldBe("file.cs");
+    }
 }

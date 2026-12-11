@@ -90,6 +90,11 @@ public static class GitDiffProvider
 
         startInfo.ArgumentList.Add("-C");
         startInfo.ArgumentList.Add(directory);
+
+        // -C does not override repository-location variables inherited from the
+        // parent process; remove them so Git always uses the requested directory.
+        startInfo.Environment.Remove("GIT_DIR");
+        startInfo.Environment.Remove("GIT_WORK_TREE");
         return startInfo;
     }
 
