@@ -45,9 +45,39 @@ public class MarkdownReporterTests
         result.ShouldContain("| Uncovered Lines |");
         result.ShouldContain("src/A.cs");
         result.ShouldContain("5-6");
+        result.ShouldContain("| whole file |");
+        result.ShouldContain("whole file` rows have no diff hunk data");
         result.ShouldContain("### Summary");
         result.ShouldContain("Files checked**: 1");
-        result.ShouldContain("Overall diff coverage**: 66.7%");
+        result.ShouldContain("Overall coverage (whole file — no diff data)**: 66.7%");
+    }
+
+    [Fact]
+    public void Generate_DiffScoped_ShowsPatchCoverageWithoutFallbackNote()
+    {
+        var report = new DiffCoverageReport
+        {
+            Title = "PR Coverage",
+            Files =
+            [
+                new()
+                {
+                    RelativePath = "src/A.cs",
+                    CoveredLines = [10],
+                    UncoveredLines = [5],
+                    ChangedLines = [10],
+                    Scope = CoverageScope.Diff
+                }
+            ]
+        };
+        var reporter = new MarkdownReporter("PR Coverage");
+
+        var result = reporter.Generate(report);
+
+        result.ShouldContain("| diff | 1 | - | 100.0% |");
+        result.ShouldNotContain("whole file` rows have no diff hunk data");
+        result.ShouldContain("Coverage scope**: diff");
+        result.ShouldContain("Overall diff coverage**: 100.0%");
     }
 
     [Fact]
@@ -127,7 +157,7 @@ public class MarkdownReporterTests
 
         var result = reporter.Generate(report);
 
-        result.ShouldContain("| `src/A.cs` | 3 | - | 100.0% |");
+        result.ShouldContain("| `src/A.cs` | whole file | 3 | - | 100.0% |");
     }
 
     [Fact]

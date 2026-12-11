@@ -11,7 +11,11 @@ inputs:
     description: 'Glob pattern or comma-separated list of coverage XML file paths'
     required: true
   changed-files:
-    description: 'Path to file listing changed files (one per line). If omitted, computed via git diff.'
+    description: 'Path to file listing changed files (one per line). Unioned with paths from the diff; listed files without hunk data fall back to whole-file coverage.'
+    required: false
+    default: ''
+  diff:
+    description: 'Path to a unified diff file. If omitted and changed-files is empty, computed via git diff --merge-base <base> HEAD --unified=0.'
     required: false
     default: ''
   format:
@@ -53,7 +57,7 @@ inputs:
   cocodif-version:
     description: 'Version of the Cocodif NuGet tool to install'
     required: false
-    default: '0.2.3'
+    default: '0.3.0'
 
 outputs:
   coverage-percent:
@@ -69,62 +73,79 @@ runs:
     - name: Setup .NET
       uses: actions/setup-dotnet@v4
       with:
-        dotnet-version: '10.0.x'
+        dotnet-version: '11.0.x'
 
     - name: Install Cocodif
       shell: bash
       run: dotnet tool install --global Sanet.Cocodif --version ${{ inputs.cocodif-version }}
 
-    - name: Compute changed files
-      if: ${{ inputs.changed-files == '' }}
+    - name: Compute changed files and diff
+      if: ${{ inputs.diff == '' && inputs.changed-files == '' }}
       id: diff
       shell: bash
       run: |
-        git diff --name-only --merge-base origin/${{ github.event.pull_request.base.ref }} HEAD > ${{ runner.temp }}/changed-files.txt
+        BASE="origin/${{ github.event.pull_request.base.ref }}"
+        git diff --name-only --merge-base "$BASE" HEAD > ${{ runner.temp }}/changed-files.txt
+        git diff --unified=0 --no-color --no-ext-diff --no-textconv \
+          --src-prefix=a/ --dst-prefix=b/ \
+          --merge-base "$BASE" HEAD > ${{ runner.temp }}/changed.diff
         echo "Changed files:"
         cat ${{ runner.temp }}/changed-files.txt
 
     - name: Run Cocodif
       id: cocodif
       shell: bash
+      env:
+        INPUT_COVERAGE_FILES: ${{ inputs.coverage-files }}
+        INPUT_CHANGED_FILES: ${{ inputs.changed-files }}
+        INPUT_DIFF: ${{ inputs.diff }}
+        INPUT_FORMAT: ${{ inputs.format }}
+        INPUT_INCLUDE: ${{ inputs.include }}
+        INPUT_EXCLUDE: ${{ inputs.exclude }}
+        INPUT_TITLE: ${{ inputs.title }}
+        INPUT_OUTPUT_FORMAT: ${{ inputs.output-format }}
+        INPUT_FAIL_UNDER: ${{ inputs.fail-under }}
+        RUNNER_TEMP_DIR: ${{ runner.temp }}
+        WORKSPACE: ${{ github.workspace }}
       run: |
-        CHANGED_ARG=""
-        if [ -n "${{ inputs.changed-files }}" ]; then
-          CHANGED_ARG="-f ${{ inputs.changed-files }}"
+        ARGS=()
+        if [ -n "$INPUT_DIFF" ]; then
+          ARGS+=(--diff "$INPUT_DIFF")
+          if [ -n "$INPUT_CHANGED_FILES" ]; then
+            ARGS+=(-f "$INPUT_CHANGED_FILES")
+          fi
+        elif [ -n "$INPUT_CHANGED_FILES" ]; then
+          ARGS+=(-f "$INPUT_CHANGED_FILES")
         else
-          CHANGED_ARG="-f ${{ runner.temp }}/changed-files.txt"
+          ARGS+=(-f "$RUNNER_TEMP_DIR/changed-files.txt")
+          ARGS+=(--diff "$RUNNER_TEMP_DIR/changed.diff")
         fi
 
-        FAIL_UNDER_ARG=""
-        if [ -n "${{ inputs.fail-under }}" ]; then
-          FAIL_UNDER_ARG="--fail-under ${{ inputs.fail-under }}"
+        if [ -n "$INPUT_FAIL_UNDER" ]; then
+          ARGS+=(--fail-under "$INPUT_FAIL_UNDER")
         fi
 
         # Expand coverage file glob
-        COVERAGE_ARGS=""
-        IFS=',' read -ra PATTERNS <<< "${{ inputs.coverage-files }}"
+        IFS=',' read -ra PATTERNS <<< "$INPUT_COVERAGE_FILES"
         for pattern in "${PATTERNS[@]}"; do
-          pattern=$(echo "$pattern" | xargs)
+          pattern=$(printf '%s' "$pattern" | sed 's/^[[:space:]]*//;s/[[:space:]]*$//')
           while IFS= read -r -d '' file; do
-            COVERAGE_ARGS="$COVERAGE_ARGS -c \"$file\""
+            ARGS+=(-c "$file")
           done < <(find . -path "$pattern" -type f -print0 2>/dev/null)
         done
 
-        OUTPUT_PATH="${{ runner.temp }}/cocodif-report.md"
-        OUTPUT_FORMAT_ARG="--output-format ${{ inputs.output-format }}"
+        OUTPUT_PATH="$RUNNER_TEMP_DIR/cocodif-report.md"
+        COMMON_ARGS=(
+          "${ARGS[@]}"
+          --format "$INPUT_FORMAT"
+          --include "$INPUT_INCLUDE"
+          --exclude "$INPUT_EXCLUDE"
+          --title "$INPUT_TITLE"
+          --root "$WORKSPACE"
+        )
 
         set +e
-        eval "Cocodif \
-          $COVERAGE_ARGS \
-          $CHANGED_ARG \
-          --format ${{ inputs.format }} \
-          --include '${{ inputs.include }}' \
-          --exclude '${{ inputs.exclude }}' \
-          --title '${{ inputs.title }}' \
-          --root '${{ github.workspace }}' \
-          $OUTPUT_FORMAT_ARG \
-          -o \"$OUTPUT_PATH\" \
-          $FAIL_UNDER_ARG"
+        Cocodif "${COMMON_ARGS[@]}" --output-format "$INPUT_OUTPUT_FORMAT" -o "$OUTPUT_PATH"
         EXIT_CODE=$?
         set -e
 
@@ -137,26 +158,17 @@ runs:
 
         # Compute the overall diff-coverage percentage from a JSON report
         # so the coverage-percent output is populated.
-        case "${{ inputs.output-format }}" in
+        case "$INPUT_OUTPUT_FORMAT" in
           json)
             JSON_FILE="$OUTPUT_PATH"
             ;;
           both)
-            JSON_FILE="${{ runner.temp }}/cocodif-report.json"
+            JSON_FILE="$RUNNER_TEMP_DIR/cocodif-report.json"
             ;;
           markdown)
-            JSON_FILE="${{ runner.temp }}/cocodif-report.json"
+            JSON_FILE="$RUNNER_TEMP_DIR/cocodif-report.json"
             set +e
-            eval "Cocodif \
-              $COVERAGE_ARGS \
-              $CHANGED_ARG \
-              --format ${{ inputs.format }} \
-              --include '${{ inputs.include }}' \
-              --exclude '${{ inputs.exclude }}' \
-              --title '${{ inputs.title }}' \
-              --root '${{ github.workspace }}' \
-              --output-format json \
-              -o \"$JSON_FILE\""
+            Cocodif "${COMMON_ARGS[@]}" --output-format json -o "$JSON_FILE"
             set -e
             ;;
         esac
