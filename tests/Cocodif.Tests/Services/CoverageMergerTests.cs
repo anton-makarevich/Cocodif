@@ -71,6 +71,37 @@ public class CoverageMergerTests
     }
 
     [Fact]
+    public void Add_OutOfRootSiblingWithSameBasename_DoesNotCancelInRootCoverage()
+    {
+        var normalizer = new PathNormalizer("/home/user/repo");
+        var merger = new CoverageMerger();
+
+        var data = new CoverageData
+        {
+            Files = new Dictionary<string, string>
+            {
+                ["1"] = "/home/user/repo/A.cs",
+                ["2"] = "/home/user/repo-other/A.cs"
+            },
+            UncoveredLines =
+            [
+                new SourceLine { FilePath = "/home/user/repo/A.cs", LineNumber = 10 }
+            ],
+            CoveredLines =
+            [
+                new SourceLine { FilePath = "/home/user/repo-other/A.cs", LineNumber = 10 }
+            ]
+        };
+
+        merger.Add(data, normalizer);
+        var merged = merger.GetMerged();
+
+        merged.Count.ShouldBe(1);
+        merged["A.cs"].Covered.ShouldBeEmpty();
+        merged["A.cs"].Uncovered.ShouldBe([10]);
+    }
+
+    [Fact]
     public void Add_LineCoveredInAnyReport_IsCovered()
     {
         var normalizer = new PathNormalizer("/home/user/repo");

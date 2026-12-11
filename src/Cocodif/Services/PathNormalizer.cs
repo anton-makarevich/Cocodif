@@ -24,6 +24,16 @@ public class PathNormalizer
     }
 
     public string Normalize(string path)
+        => TryNormalize(path, out var relativePath)
+            ? relativePath
+            : Path.GetFileName(NormalizeSeparators(Path.GetFullPath(path)));
+
+    /// <summary>
+    /// Normalizes <paramref name="path"/> when it is inside one of the accepted
+    /// roots. Out-of-root paths are reported as not normalized so callers can
+    /// keep them out of merge keys that belong to in-root files.
+    /// </summary>
+    public bool TryNormalize(string path, out string relativePath)
     {
         var full = NormalizeSeparators(Path.GetFullPath(path));
 
@@ -31,10 +41,14 @@ public class PathNormalizer
         {
             var prefix = root.EndsWith('/') ? root : root + "/";
             if (full.StartsWith(prefix, StringComparison.OrdinalIgnoreCase))
-                return full[prefix.Length..];
+            {
+                relativePath = full[prefix.Length..];
+                return true;
+            }
         }
 
-        return Path.GetFileName(full);
+        relativePath = string.Empty;
+        return false;
     }
 
     private static string NormalizeRoot(string root)

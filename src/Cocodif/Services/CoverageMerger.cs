@@ -14,7 +14,8 @@ public class CoverageMerger
 
         foreach (var kvp in data.Files)
         {
-            var relativePath = normalizer.Normalize(kvp.Value);
+            if (!normalizer.TryNormalize(kvp.Value, out var relativePath))
+                continue;
 
             if (!_coveredByFile.ContainsKey(relativePath))
                 _coveredByFile[relativePath] = [];
@@ -26,12 +27,18 @@ public class CoverageMerger
         Dictionary<string, SortedSet<int>> byFile,
         PathNormalizer normalizer)
     {
-        foreach (var group in lines.GroupBy(ul => normalizer.Normalize(ul.FilePath)))
+        foreach (var group in lines.GroupBy(line => line.FilePath))
         {
-            if (!byFile.TryGetValue(group.Key, out var lineNumbers))
+            // Paths outside the accepted roots cannot match changed in-root
+            // files; keeping them would let sibling directories collide on the
+            // same basename key.
+            if (!normalizer.TryNormalize(group.Key, out var relativePath))
+                continue;
+
+            if (!byFile.TryGetValue(relativePath, out var lineNumbers))
             {
                 lineNumbers = [];
-                byFile[group.Key] = lineNumbers;
+                byFile[relativePath] = lineNumbers;
             }
 
             foreach (var line in group)

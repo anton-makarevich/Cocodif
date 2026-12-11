@@ -55,4 +55,14 @@ public class PathNormalizerTests
         var result = normalizer.Normalize("/home/user/repo-other/file.cs");
         result.ShouldBe("file.cs");
     }
+
+    [Fact]
+    public void TryNormalize_SiblingWithSharedPrefix_ReturnsFalse()
+    {
+        var normalizer = new PathNormalizer("/home/user/repo", "/home/user/physical");
+
+        normalizer.TryNormalize("/home/user/repo-other/file.cs", out _).ShouldBeFalse();
+        normalizer.TryNormalize("/home/user/physical/file.cs", out var relative).ShouldBeTrue();
+        relative.ShouldBe("file.cs");
+    }
 }
