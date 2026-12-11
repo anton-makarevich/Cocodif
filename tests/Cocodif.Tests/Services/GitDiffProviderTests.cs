@@ -49,14 +49,36 @@ public class GitDiffProviderTests
     }
 
     [Fact]
-    public async Task GetRepositoryRootAsync_FromSubdirectory_PreservesCallerPath()
+    public async Task GetRepositoryRootAsync_FromSubdirectory_ReturnsRepositoryRoot()
     {
         using var repo = TemporaryGitRepository.Create();
         await repo.InitAsync(("src/A.cs", "one\n"));
 
         var root = await GitDiffProvider.GetRepositoryRootAsync(Path.Combine(repo.Path, "src"));
 
-        root.ShouldBe(Path.TrimEndingDirectorySeparator(Path.GetFullPath(repo.Path)));
+        File.Exists(Path.Combine(root, "src", "A.cs")).ShouldBeTrue();
+        Path.GetFileName(root).ShouldBe(Path.GetFileName(repo.Path));
+    }
+
+    [Fact]
+    public async Task GetRepositoryRootAsync_ThroughSymlinkedDirectory_ReturnsRepositoryRoot()
+    {
+        if (OperatingSystem.IsWindows())
+            return; // Creating symlinks requires elevated privileges on Windows.
+
+        using var repo = TemporaryGitRepository.Create();
+        await repo.InitAsync(("a/b/A.cs", "one\n"));
+
+        var linkPath = Path.Combine(repo.Path, "link");
+        Directory.CreateSymbolicLink(linkPath, Path.Combine(repo.Path, "a", "b"));
+
+        var root = await GitDiffProvider.GetRepositoryRootAsync(linkPath);
+        var prefix = await GitDiffProvider.GetRepositoryPrefixAsync(linkPath);
+
+        // The lexical ../.. from Git's physical prefix must not escape the repo.
+        File.Exists(Path.Combine(root, "a", "b", "A.cs")).ShouldBeTrue();
+        Path.GetFileName(root).ShouldBe(Path.GetFileName(repo.Path));
+        prefix.ShouldBe("a/b/");
     }
 
     [Fact]

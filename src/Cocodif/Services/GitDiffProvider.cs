@@ -5,16 +5,14 @@ namespace Sanet.Cocodif.Services;
 public static class GitDiffProvider
 {
     /// <summary>
-    /// Resolves the repository root for <paramref name="directory"/> while
-    /// preserving the caller's textual path representation.
+    /// Resolves the physical repository root containing
+    /// <paramref name="directory"/>.
     /// </summary>
     public static async Task<string> GetRepositoryRootAsync(string directory)
     {
         var startInfo = CreateStartInfo(directory);
         startInfo.ArgumentList.Add("rev-parse");
-        // --show-cdup keeps the caller's textual path (for example /var instead
-        // of /private/var on macOS), so it matches the paths in coverage reports.
-        startInfo.ArgumentList.Add("--show-cdup");
+        startInfo.ArgumentList.Add("--show-toplevel");
 
         var (exitCode, stdout, stderr) = await RunGitAsync(startInfo);
         if (exitCode != 0)
@@ -23,8 +21,29 @@ public static class GitDiffProvider
                 $"git rev-parse failed (exit code {exitCode}){FormatError(stderr)}");
         }
 
-        var root = Path.GetFullPath(Path.Combine(directory, stdout.Trim()));
-        return Path.TrimEndingDirectorySeparator(root);
+        return Path.TrimEndingDirectorySeparator(
+            Path.GetFullPath(stdout.TrimEnd('\r', '\n')));
+    }
+
+    /// <summary>
+    /// Returns the physical path of <paramref name="directory"/> relative to
+    /// the repository root (for example <c>src/</c>), or an empty string when
+    /// the directory is the root itself.
+    /// </summary>
+    public static async Task<string> GetRepositoryPrefixAsync(string directory)
+    {
+        var startInfo = CreateStartInfo(directory);
+        startInfo.ArgumentList.Add("rev-parse");
+        startInfo.ArgumentList.Add("--show-prefix");
+
+        var (exitCode, stdout, stderr) = await RunGitAsync(startInfo);
+        if (exitCode != 0)
+        {
+            throw new InvalidOperationException(
+                $"git rev-parse failed (exit code {exitCode}){FormatError(stderr)}");
+        }
+
+        return stdout.TrimEnd('\r', '\n');
     }
 
     public static async Task<string> GetUnifiedDiffAsync(string repositoryRoot, string baseRef)

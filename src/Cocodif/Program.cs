@@ -133,15 +133,25 @@ public static class Program
             var coverageFormat = ParseFormat(format);
             var requestedRoot = root?.FullName;
             string? gitRoot = null;
+            string? physicalRoot = null;
             if (!string.IsNullOrWhiteSpace(baseRef))
             {
-                // Git emits repository-relative paths. Resolve the repository
-                // root so the diff can be rebased to the requested normalization
-                // root while keeping rename detection intact.
+                // Git works with physical paths. Resolve the repository root and
+                // the physical form of the requested root so the repository-wide
+                // diff can be rebased onto it while keeping rename detection.
                 gitRoot = await GitDiffProvider.GetRepositoryRootAsync(
                     requestedRoot ?? Directory.GetCurrentDirectory());
+
+                if (requestedRoot is not null)
+                {
+                    var prefix = await GitDiffProvider.GetRepositoryPrefixAsync(requestedRoot);
+                    physicalRoot = Path.TrimEndingDirectorySeparator(
+                        Path.GetFullPath(Path.Combine(gitRoot, prefix)));
+                }
             }
 
+            // Keep the requested spelling for coverage normalization; only the
+            // Git diff paths are rebased onto the physical root.
             var repoRoot = requestedRoot ?? gitRoot ?? Directory.GetCurrentDirectory();
             var normalizer = new PathNormalizer(repoRoot);
             var merger = new CoverageMerger();
@@ -177,7 +187,7 @@ public static class Program
             {
                 var diffText = await GitDiffProvider.GetUnifiedDiffAsync(gitRoot, baseRef!);
                 changedLinesByFile = RebaseDiffPaths(
-                    UnifiedDiffParser.Parse(diffText), gitRoot, repoRoot);
+                    UnifiedDiffParser.Parse(diffText), gitRoot, physicalRoot ?? gitRoot);
             }
 
             var changedFiles = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
