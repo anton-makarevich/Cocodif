@@ -31,7 +31,7 @@ Cocodif -c coverage.xml -f changed-files.txt -o report.md
 | `--diff` | | Path to a unified diff file (for example `git diff --unified=0`). Enables line-level patch coverage. |
 | `--base` | | Git ref to diff against. Cocodif runs `git diff --merge-base <ref> HEAD` from the repository root (resolved automatically when `--root` is omitted); only committed changes are included. |
 | `--format` | | `opencover`, `cobertura`, or `auto` (default: `auto`). Auto-detects from XML root element. |
-| `--root` | | Repository root for normalizing absolute paths to repo-relative, and for `--base`. |
+| `--root` | | Root for normalizing absolute coverage paths and for rebasing `--base` diff paths (defaults to the git repository root, or the current directory without `--base`). |
 | `--include` | | Glob pattern for files to include (default: `**/*`). |
 | `--exclude` | | Glob pattern for files to exclude (default: `**/obj/**,**/bin/**`). |
 | `--title` | | Report title (default: `Coverage Report`). |

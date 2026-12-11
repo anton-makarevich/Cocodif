@@ -638,6 +638,55 @@ public class CliIntegrationTests
     }
 
     [Fact]
+    public async Task RunAsync_WithBaseAndSubdirectoryRoot_RebasesDiffPathsToRoot()
+    {
+        using var repo = TemporaryGitRepository.Create();
+        var baseRef = await repo.InitAsync(
+            ("src/A.cs", "one\n"),
+            ("root.txt", "one\n"));
+
+        await File.WriteAllTextAsync(Path.Combine(repo.Path, "src/A.cs"), "one\ntwo\n");
+        await File.WriteAllTextAsync(Path.Combine(repo.Path, "root.txt"), "one\ntwo\n");
+        await repo.RunAsync("add", ".");
+        await repo.RunAsync("commit", "-q", "-m", "changes");
+
+        var covPath = await CreateCoverageFileAsync(
+            Path.Combine(repo.Path, "src/A.cs"), (2, 0));
+        var outputPath = Path.Combine(Path.GetTempPath(), $"report-{Guid.NewGuid():N}.md");
+
+        try
+        {
+            var result = await Program.RunAsync(
+                [new FileInfo(covPath)],
+                "auto",
+                null,
+                new DirectoryInfo(Path.Combine(repo.Path, "src")),
+                "**/*",
+                "",
+                "Test",
+                "markdown",
+                new FileInfo(outputPath),
+                80.0,
+                null,
+                baseRef);
+
+            // The uncovered added line must fail the threshold, not produce a
+            // false 100% report from unmatched paths.
+            result.ShouldBe(1);
+
+            var content = await File.ReadAllTextAsync(outputPath);
+            content.ShouldContain("| `A.cs` | diff | 1 | 2 | 0.0% |");
+            content.ShouldContain("Overall diff coverage**: 0.0%");
+            content.ShouldNotContain("root.txt");
+        }
+        finally
+        {
+            File.Delete(covPath);
+            File.Delete(outputPath);
+        }
+    }
+
+    [Fact]
     public async Task RunAsync_InvalidBaseRef_ReturnsExitCode1()
     {
         using var repo = TemporaryGitRepository.Create();

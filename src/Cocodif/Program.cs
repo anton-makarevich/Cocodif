@@ -38,7 +38,7 @@ public static class Program
 
         var rootOption = new Option<DirectoryInfo?>("--root")
         {
-            Description = "Repository root for normalizing absolute paths to repo-relative"
+            Description = "Root for normalizing absolute coverage paths and for rebasing --base diff paths"
         };
 
         var includeOption = new Option<string>("--include")
@@ -131,16 +131,18 @@ public static class Program
             }
 
             var coverageFormat = ParseFormat(format);
-            var repoRoot = root?.FullName;
-            if (repoRoot is null && !string.IsNullOrWhiteSpace(baseRef))
+            var requestedRoot = root?.FullName;
+            string? gitRoot = null;
+            if (!string.IsNullOrWhiteSpace(baseRef))
             {
-                // Use the same root for coverage normalization and for the diff
-                // so repository-relative git paths match coverage keys even when
-                // Cocodif runs from a subdirectory.
-                repoRoot = await GitDiffProvider.GetRepositoryRootAsync(Directory.GetCurrentDirectory());
+                // Git emits repository-relative paths. Resolve the repository
+                // root so the diff can be rebased to the requested normalization
+                // root while keeping rename detection intact.
+                gitRoot = await GitDiffProvider.GetRepositoryRootAsync(
+                    requestedRoot ?? Directory.GetCurrentDirectory());
             }
 
-            repoRoot ??= Directory.GetCurrentDirectory();
+            var repoRoot = requestedRoot ?? gitRoot ?? Directory.GetCurrentDirectory();
             var normalizer = new PathNormalizer(repoRoot);
             var merger = new CoverageMerger();
 
@@ -171,10 +173,11 @@ public static class Program
                 var diffText = await File.ReadAllTextAsync(diffPath.FullName);
                 changedLinesByFile = UnifiedDiffParser.Parse(diffText);
             }
-            else if (!string.IsNullOrWhiteSpace(baseRef))
+            else if (gitRoot is not null)
             {
-                var diffText = await GitDiffProvider.GetUnifiedDiffAsync(repoRoot, baseRef);
-                changedLinesByFile = UnifiedDiffParser.Parse(diffText);
+                var diffText = await GitDiffProvider.GetUnifiedDiffAsync(gitRoot, baseRef!);
+                changedLinesByFile = RebaseDiffPaths(
+                    UnifiedDiffParser.Parse(diffText), gitRoot, repoRoot);
             }
 
             var changedFiles = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
@@ -265,6 +268,37 @@ public static class Program
             await Console.Error.WriteLineAsync($"Error: {ex.Message}");
             return 1;
         }
+    }
+
+    /// <summary>
+    /// Rebases repository-relative diff paths onto the root used for coverage
+    /// normalization, dropping files outside that root.
+    /// </summary>
+    private static Dictionary<string, SortedSet<int>> RebaseDiffPaths(
+        Dictionary<string, SortedSet<int>> changedLines,
+        string gitRoot,
+        string normalizationRoot)
+    {
+        var gitRootFull = Path.TrimEndingDirectorySeparator(Path.GetFullPath(gitRoot));
+        var rootFull = Path.TrimEndingDirectorySeparator(Path.GetFullPath(normalizationRoot));
+
+        if (string.Equals(gitRootFull, rootFull, StringComparison.OrdinalIgnoreCase))
+            return changedLines;
+
+        var prefix = rootFull + Path.DirectorySeparatorChar;
+        var rebased = new Dictionary<string, SortedSet<int>>(StringComparer.OrdinalIgnoreCase);
+
+        foreach (var (path, lines) in changedLines)
+        {
+            var absolute = Path.GetFullPath(Path.Combine(gitRootFull, path));
+            if (!absolute.StartsWith(prefix, StringComparison.OrdinalIgnoreCase))
+                continue;
+
+            var relative = absolute[prefix.Length..].Replace('\\', '/');
+            rebased[relative] = lines;
+        }
+
+        return rebased;
     }
 
     private static CoverageFormat ParseFormat(string format) =>
